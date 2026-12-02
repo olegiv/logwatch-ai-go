@@ -217,8 +217,13 @@ SITE_ID INSTANCE_DIR SYSTEM_USER PORT
 For each selected site, `main` is derived as:
 
 ```text
-<INSTANCE_DIR>/logs/ocms.log
+/var/log/ocms/<SITE_ID>/ocms.log
 ```
+
+This is where ocmsctl sends each site's output. A site that the earlier
+shell scripts set up writes `<INSTANCE_DIR>/logs/ocms.log` instead, until
+`ocmsctl migrate` (or `site log`) has moved it and the site has restarted:
+upgrade the analyzer on such a server only after that, or `main` is missing.
 
 `error` is derived as:
 
@@ -227,6 +232,13 @@ For each selected site, `main` is derived as:
 ```
 
 `all` reads both files in that order and sends one combined OCMS analysis.
+
+The analyzer runs as root and a site's user can write `<INSTANCE_DIR>`.
+Every derived file is therefore read inside its directory through
+`os.Root`: no symlink leads out of it, the file itself must be a regular
+file (not a link or a FIFO), and it must belong to the site's
+`SYSTEM_USER` or root. Anything else fails the run with "refused: unsafe
+source file".
 
 Create `/opt/logwatch-ai/ocms-sites.json` from
 `configs/ocms-sites.json.example`:
@@ -277,8 +289,8 @@ day:
 
 | Range       | Resolves to                       | Use for                                |
 |-------------|-----------------------------------|----------------------------------------|
-| `yesterday` | `<INSTANCE_DIR>/logs/ocms.log.1`  | Daily cron (after midnight logrotate)  |
-| `today`     | `<INSTANCE_DIR>/logs/ocms.log`    | Ad-hoc analysis of the live log        |
+| `yesterday` | `/var/log/ocms/<SITE_ID>/ocms.log.1` | Daily cron (after midnight logrotate) |
+| `today`     | `/var/log/ocms/<SITE_ID>/ocms.log`   | Ad-hoc analysis of the live log       |
 
 `-ocms-range yesterday` is the default — it mirrors
 `generate-logwatch.sh`'s `--range yesterday` and matches the typical

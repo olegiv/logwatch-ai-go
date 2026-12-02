@@ -201,20 +201,19 @@ func runAnalyzer(ctx context.Context, cfg *config.Config, log *logging.SecureLog
 
 	// Read log content
 	var logContent string
-	if cfg.IsOCMS() && len(cfg.GetOCMSLogPaths()) > 1 {
+	if readsOCMSFiles(cfg) {
 		ocmsReader, ok := logSource.Reader.(*ocms.Reader)
 		if !ok {
 			return fmt.Errorf("OCMS multi-log read requires OCMS reader")
 		}
 
 		ocmsPaths := cfg.GetOCMSLogPaths()
-		files := make([]ocms.LogFile, 0, len(ocmsPaths))
+		files := ocmsLogFiles(ocmsPaths)
 		log.Info().
 			Int("files", len(ocmsPaths)).
 			Str("type", cfg.LogSourceType).
 			Msg("Reading OCMS log content...")
 		for _, logPath := range ocmsPaths {
-			files = append(files, ocms.LogFile{Kind: logPath.Kind, Path: logPath.Path})
 			log.Info().
 				Str("path", logPath.Path).
 				Str("log_kind", logPath.Kind).
@@ -685,6 +684,22 @@ func handleListOCMSSites(cli *config.CLIOptions) int {
 	}
 
 	return exitSuccess
+}
+
+// readsOCMSFiles reports whether the run reads its OCMS logs as files with
+// their kinds and guards: every registry-derived path must, also a single
+// one, since a site user can write the directories they are in.
+func readsOCMSFiles(cfg *config.Config) bool {
+	return cfg.IsOCMS() && len(cfg.GetOCMSLogPaths()) > 0
+}
+
+// ocmsLogFiles carries each derived path's guards to the reader.
+func ocmsLogFiles(paths []config.OCMSLogPath) []ocms.LogFile {
+	files := make([]ocms.LogFile, 0, len(paths))
+	for _, p := range paths {
+		files = append(files, ocms.LogFile{Kind: p.Kind, Path: p.Path, Within: p.Within, Owner: p.Owner})
+	}
+	return files
 }
 
 // getFormatOrDefault returns the format or "json" if empty

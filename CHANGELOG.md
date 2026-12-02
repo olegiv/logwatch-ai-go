@@ -8,12 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- OCMS logs derived from `/etc/ocms/sites.conf` are now read safely as root.
+  They lie in directories the site's user can write, and the analyzer
+  followed any symlink there, so that user could have had a root-only file
+  read into the analysis and the report. Each derived file is now read
+  through `os.Root` inside its directory, only as a regular file (not a link
+  or FIFO, and without blocking) that belongs to the site's user or root.
+  Explicit `-source-path` and logwatch paths are read as before.
 - Minimum Go version is now 1.27.3, which includes security fixes to
   `crypto/x509` (used for TLS to the Anthropic and Telegram APIs). CI
   continues to resolve its toolchain from `go.mod`. Source-build
   requirements and Linux installation examples use the same minimum.
 
 ### Changed
+- OCMS `main` logs are read from `/var/log/ocms/<SITE_ID>/ocms.log`, where
+  ocmsctl sends each site's output, instead of `<INSTANCE_DIR>/logs/ocms.log`.
+  On a server whose sites the earlier shell scripts set up, upgrade only
+  after `ocmsctl migrate` and the sites' next restart.
 - Dependency refresh:
   - `golang.org/x/text` v0.42.0 -> v0.43.0
   - `modernc.org/sqlite` v1.60.1 -> v1.61.1

@@ -174,13 +174,13 @@ func TestNormalizeOCMSLogRange(t *testing.T) {
 func TestOCMSSite_LogPath(t *testing.T) {
 	t.Parallel()
 
-	site := OCMSSite{InstanceDir: "/var/www/vhosts/example.com/ocms"}
+	site := OCMSSite{ID: "example_com", InstanceDir: "/var/www/vhosts/example.com/ocms", SystemUser: "example"}
 
 	mainLog, err := site.LogPath(OCMSLogKindMain, OCMSLogRangeToday)
 	if err != nil {
 		t.Fatalf("LogPath(main, today) error = %v", err)
 	}
-	if mainLog != "/var/www/vhosts/example.com/ocms/logs/ocms.log" {
+	if mainLog != "/var/log/ocms/example_com/ocms.log" {
 		t.Fatalf("LogPath(main, today) = %q", mainLog)
 	}
 
@@ -200,13 +200,13 @@ func TestOCMSSite_LogPath(t *testing.T) {
 func TestOCMSSite_LogPath_Yesterday(t *testing.T) {
 	t.Parallel()
 
-	site := OCMSSite{InstanceDir: "/var/www/vhosts/example.com/ocms"}
+	site := OCMSSite{ID: "example_com", InstanceDir: "/var/www/vhosts/example.com/ocms", SystemUser: "example"}
 
 	mainLog, err := site.LogPath(OCMSLogKindMain, OCMSLogRangeYesterday)
 	if err != nil {
 		t.Fatalf("LogPath(main, yesterday) error = %v", err)
 	}
-	if mainLog != "/var/www/vhosts/example.com/ocms/logs/ocms.log.1" {
+	if mainLog != "/var/log/ocms/example_com/ocms.log.1" {
 		t.Fatalf("LogPath(main, yesterday) = %q, want .1 suffix", mainLog)
 	}
 
@@ -226,7 +226,7 @@ func TestOCMSSite_LogPath_Yesterday(t *testing.T) {
 func TestOCMSSite_LogPaths(t *testing.T) {
 	t.Parallel()
 
-	site := OCMSSite{InstanceDir: "/var/www/vhosts/example.com/ocms"}
+	site := OCMSSite{ID: "example_com", InstanceDir: "/var/www/vhosts/example.com/ocms", SystemUser: "example"}
 
 	paths, err := site.LogPaths(OCMSLogKindAll, OCMSLogRangeToday)
 	if err != nil {
@@ -235,7 +235,7 @@ func TestOCMSSite_LogPaths(t *testing.T) {
 	if len(paths) != 2 {
 		t.Fatalf("len(LogPaths(all, today)) = %d, want 2", len(paths))
 	}
-	if paths[0].Kind != OCMSLogKindMain || paths[0].Path != "/var/www/vhosts/example.com/ocms/logs/ocms.log" {
+	if paths[0].Kind != OCMSLogKindMain || paths[0].Path != "/var/log/ocms/example_com/ocms.log" {
 		t.Fatalf("main path = %+v", paths[0])
 	}
 	if paths[1].Kind != OCMSLogKindError || paths[1].Path != "/var/www/vhosts/example.com/ocms/logs/error.log" {
@@ -246,7 +246,7 @@ func TestOCMSSite_LogPaths(t *testing.T) {
 func TestOCMSSite_LogPaths_Yesterday(t *testing.T) {
 	t.Parallel()
 
-	site := OCMSSite{InstanceDir: "/var/www/vhosts/example.com/ocms"}
+	site := OCMSSite{ID: "example_com", InstanceDir: "/var/www/vhosts/example.com/ocms", SystemUser: "example"}
 
 	paths, err := site.LogPaths(OCMSLogKindAll, OCMSLogRangeYesterday)
 	if err != nil {
@@ -255,7 +255,7 @@ func TestOCMSSite_LogPaths_Yesterday(t *testing.T) {
 	if len(paths) != 2 {
 		t.Fatalf("len(LogPaths(all, yesterday)) = %d, want 2", len(paths))
 	}
-	if paths[0].Path != "/var/www/vhosts/example.com/ocms/logs/ocms.log.1" {
+	if paths[0].Path != "/var/log/ocms/example_com/ocms.log.1" {
 		t.Fatalf("main path = %q, want .1 suffix", paths[0].Path)
 	}
 	if paths[1].Path != "/var/www/vhosts/example.com/ocms/logs/error.log.1" {
@@ -266,8 +266,33 @@ func TestOCMSSite_LogPaths_Yesterday(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LogPaths(main, yesterday) error = %v", err)
 	}
-	if len(mainOnly) != 1 || mainOnly[0].Path != "/var/www/vhosts/example.com/ocms/logs/ocms.log.1" {
+	if len(mainOnly) != 1 || mainOnly[0].Path != "/var/log/ocms/example_com/ocms.log.1" {
 		t.Fatalf("LogPaths(main, yesterday) = %+v", mainOnly)
+	}
+}
+
+// TestOCMSSite_LogPathsAreConfined: logwatch-ai reads as root, and a site
+// user can write its own tree. Every derived path names the directory it
+// must be read in, lies inside it, and names the owner it may have.
+func TestOCMSSite_LogPathsAreConfined(t *testing.T) {
+	t.Parallel()
+
+	site := OCMSSite{ID: "example_com", InstanceDir: "/var/www/vhosts/example.com/ocms", SystemUser: "example"}
+	for _, logRange := range []string{OCMSLogRangeToday, OCMSLogRangeYesterday} {
+		paths, err := site.LogPaths(OCMSLogKindAll, logRange)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range paths {
+			rel, err := filepath.Rel(p.Within, p.Path)
+			if p.Within == "" || p.Owner != "example" || err != nil || !filepath.IsLocal(rel) {
+				t.Errorf("%+v is not confined", p)
+			}
+		}
+	}
+	site.UnitLogDir = "/srv/unit-logs"
+	if got, err := site.LogPath(OCMSLogKindMain, OCMSLogRangeToday); err != nil || got != "/srv/unit-logs/example_com/ocms.log" {
+		t.Errorf("LogPath with UnitLogDir = %q, %v", got, err)
 	}
 }
 

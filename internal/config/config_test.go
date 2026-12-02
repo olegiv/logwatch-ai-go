@@ -1032,7 +1032,7 @@ func TestApplyOCMSMultiSiteConfig_DerivesMainLogPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("applyOCMSMultiSiteConfig() error = %v", err)
 	}
-	if cfg.OCMSLogsPath != "/var/www/vhosts/example.com/ocms/logs/ocms.log.1" {
+	if cfg.OCMSLogsPath != "/var/log/ocms/example_com/ocms.log.1" {
 		t.Fatalf("OCMSLogsPath = %q", cfg.OCMSLogsPath)
 	}
 	if cfg.SelectedSiteID() != "example_com" {
@@ -1075,7 +1075,7 @@ func TestApplyOCMSMultiSiteConfig_CLILogKindOverridesJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("applyOCMSMultiSiteConfig() error = %v", err)
 	}
-	if cfg.OCMSLogsPath != "/var/www/vhosts/example.com/ocms/app/logs/ocms.log.1" {
+	if cfg.OCMSLogsPath != "/var/log/ocms/app_example_com/ocms.log.1" {
 		t.Fatalf("OCMSLogsPath = %q", cfg.OCMSLogsPath)
 	}
 }
@@ -1097,7 +1097,7 @@ func TestApplyOCMSMultiSiteConfig_DerivesAllLogPaths(t *testing.T) {
 	if len(paths) != 2 {
 		t.Fatalf("len(GetOCMSLogPaths()) = %d, want 2", len(paths))
 	}
-	if paths[0].Kind != OCMSLogKindMain || paths[0].Path != "/var/www/vhosts/all.example.com/ocms/logs/ocms.log.1" {
+	if paths[0].Kind != OCMSLogKindMain || paths[0].Path != "/var/log/ocms/all_example_com/ocms.log.1" {
 		t.Fatalf("main path = %+v", paths[0])
 	}
 	if paths[1].Kind != OCMSLogKindError || paths[1].Path != "/var/www/vhosts/all.example.com/ocms/logs/error.log.1" {
@@ -1123,7 +1123,7 @@ func TestApplyOCMSMultiSiteConfig_CLIAllLogKindOverridesJSON(t *testing.T) {
 	if len(paths) != 2 {
 		t.Fatalf("len(GetOCMSLogPaths()) = %d, want 2", len(paths))
 	}
-	if paths[0].Path != "/var/www/vhosts/example.com/ocms/app/logs/ocms.log.1" {
+	if paths[0].Path != "/var/log/ocms/app_example_com/ocms.log.1" {
 		t.Fatalf("main path = %+v", paths[0])
 	}
 	if paths[1].Path != "/var/www/vhosts/example.com/ocms/app/logs/error.log.1" {
@@ -1141,7 +1141,7 @@ func TestApplyOCMSMultiSiteConfig_RangeToday(t *testing.T) {
 	if err != nil {
 		t.Fatalf("applyOCMSMultiSiteConfig() error = %v", err)
 	}
-	if cfg.OCMSLogsPath != "/var/www/vhosts/example.com/ocms/logs/ocms.log" {
+	if cfg.OCMSLogsPath != "/var/log/ocms/example_com/ocms.log" {
 		t.Fatalf("OCMSLogsPath = %q, want today's live log", cfg.OCMSLogsPath)
 	}
 	if cfg.OCMSLogRange != OCMSLogRangeToday {

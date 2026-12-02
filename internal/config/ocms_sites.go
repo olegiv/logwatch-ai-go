@@ -16,6 +16,10 @@ import (
 const (
 	DefaultOCMSSitesRegistryPath = "/etc/ocms/sites.conf"
 
+	// DefaultOCMSUnitLogDir is where ocmsctl sends each site unit's output:
+	// <dir>/<site>/ocms.log, in directories only root can change.
+	DefaultOCMSUnitLogDir = "/var/log/ocms"
+
 	OCMSLogKindMain  = "main"
 	OCMSLogKindError = "error"
 	OCMSLogKindAll   = "all"
@@ -39,6 +43,7 @@ type OCMSSite struct {
 	InstanceDir string
 	SystemUser  string
 	Port        int
+	UnitLogDir  string // empty: DefaultOCMSUnitLogDir
 }
 
 // OCMSSitesRegistry represents the OCMS multisite registry.
@@ -50,6 +55,13 @@ type OCMSSitesRegistry struct {
 type OCMSLogPath struct {
 	Kind string
 	Path string
+	// Within is the directory Path must be read inside, without following
+	// a symlink out of it or as the file itself: a site user can write to
+	// its own tree, and logwatch-ai reads as root. Empty for an operator's
+	// explicit path.
+	Within string
+	// Owner is the system user the file may belong to, besides root.
+	Owner string
 }
 
 // OCMSSiteConfig represents logwatch-ai settings for a single OCMS site.
@@ -191,27 +203,19 @@ func (s OCMSSite) LogPath(logKind, logRange string) (string, error) {
 	if normalizedKind == OCMSLogKindAll {
 		return "", fmt.Errorf("OCMS log kind 'all' resolves to multiple log paths")
 	}
-
-	normalizedRange, err := NormalizeOCMSLogRange(logRange)
+	paths, err := s.LogPaths(normalizedKind, logRange)
 	if err != nil {
 		return "", err
 	}
-
-	var basename string
-	switch normalizedKind {
-	case OCMSLogKindError:
-		basename = "error.log"
-	default:
-		basename = "ocms.log"
-	}
-	if normalizedRange == OCMSLogRangeYesterday {
-		basename += rotatedLogSuffix
-	}
-	return filepath.Join(s.InstanceDir, "logs", basename), nil
+	return paths[0].Path, nil
 }
 
 // LogPaths returns all derived log paths for the requested log kind and
 // range. Same `.1` rule as LogPath when range is "yesterday".
+//
+// The main log is the unit's output, which ocmsctl sends to
+// <UnitLogDir>/<site>/ocms.log; the error log is the application's own
+// logs/error.log in the site's tree.
 func (s OCMSSite) LogPaths(logKind, logRange string) ([]OCMSLogPath, error) {
 	normalizedKind, err := NormalizeOCMSLogKind(logKind)
 	if err != nil {
@@ -222,25 +226,30 @@ func (s OCMSSite) LogPaths(logKind, logRange string) ([]OCMSLogPath, error) {
 		return nil, err
 	}
 
-	mainBase := "ocms.log"
-	errorBase := "error.log"
+	suffix := ""
 	if normalizedRange == OCMSLogRangeYesterday {
-		mainBase += rotatedLogSuffix
-		errorBase += rotatedLogSuffix
+		suffix = rotatedLogSuffix
 	}
-	mainPath := filepath.Join(s.InstanceDir, "logs", mainBase)
-	errorPath := filepath.Join(s.InstanceDir, "logs", errorBase)
+	unitLogDir := s.UnitLogDir
+	if unitLogDir == "" {
+		unitLogDir = DefaultOCMSUnitLogDir
+	}
+	mainLog := OCMSLogPath{
+		Kind: OCMSLogKindMain, Path: filepath.Join(unitLogDir, s.ID, "ocms.log"+suffix),
+		Within: unitLogDir, Owner: s.SystemUser,
+	}
+	errorLog := OCMSLogPath{
+		Kind: OCMSLogKindError, Path: filepath.Join(s.InstanceDir, "logs", "error.log"+suffix),
+		Within: s.InstanceDir, Owner: s.SystemUser,
+	}
 
 	switch normalizedKind {
 	case OCMSLogKindAll:
-		return []OCMSLogPath{
-			{Kind: OCMSLogKindMain, Path: mainPath},
-			{Kind: OCMSLogKindError, Path: errorPath},
-		}, nil
+		return []OCMSLogPath{mainLog, errorLog}, nil
 	case OCMSLogKindError:
-		return []OCMSLogPath{{Kind: OCMSLogKindError, Path: errorPath}}, nil
+		return []OCMSLogPath{errorLog}, nil
 	default:
-		return []OCMSLogPath{{Kind: OCMSLogKindMain, Path: mainPath}}, nil
+		return []OCMSLogPath{mainLog}, nil
 	}
 }
 
