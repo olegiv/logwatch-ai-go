@@ -1021,3 +1021,68 @@ func TestConstants(t *testing.T) {
 		t.Error("baseRetryDelay should be positive")
 	}
 }
+
+func TestFormatFailureMessage(t *testing.T) {
+	client := &TelegramClient{hostname: "test-server"}
+
+	t.Run("with site name", func(t *testing.T) {
+		runErr := fmt.Errorf("failed to read log content: %w",
+			fmt.Errorf("no readable OCMS log files (all missing): main (/var/log/ocms/example_site/ocms.log.1)"))
+		msg := client.formatFailureMessage("ocms", "Example Site", runErr)
+
+		for _, want := range []string{
+			"❌ *OCMS Report* \\- Example Site",
+			"test\\-server",
+			"🚫 *Analysis Failed*",
+			"failed to read log content\\: no readable OCMS log files",
+			"/var/log/ocms/example\\_site/ocms\\.log\\.1",
+			"_No report was produced\\.",
+		} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("message missing %q:\n%s", want, msg)
+			}
+		}
+	})
+
+	t.Run("without site name", func(t *testing.T) {
+		msg := client.formatFailureMessage("logwatch", "", fmt.Errorf("boom"))
+		if !strings.Contains(msg, "❌ *Logwatch Report*\n") {
+			t.Errorf("expected header without site name, got:\n%s", msg)
+		}
+		if strings.Contains(msg, "Report* \\-") {
+			t.Errorf("unexpected site separator in header:\n%s", msg)
+		}
+	})
+
+	t.Run("credentials redacted", func(t *testing.T) {
+		runErr := fmt.Errorf("LLM analysis failed: invalid key sk-ant-api03-ABCDEFGHIJKLMNOPQRST")
+		msg := client.formatFailureMessage("ocms", "", runErr)
+		if strings.Contains(msg, "ABCDEFGHIJKLMNOPQRST") {
+			t.Errorf("credential leaked into failure message:\n%s", msg)
+		}
+		if !strings.Contains(msg, "\\[REDACTED\\]") {
+			t.Errorf("expected redaction placeholder, got:\n%s", msg)
+		}
+	})
+
+	t.Run("long error truncated by runes", func(t *testing.T) {
+		runErr := fmt.Errorf("%s", strings.Repeat("Ж", maxFailureErrorRunes+500))
+		msg := client.formatFailureMessage("ocms", "", runErr)
+		if got := strings.Count(msg, "Ж"); got != maxFailureErrorRunes {
+			t.Errorf("expected %d runes of error text, got %d", maxFailureErrorRunes, got)
+		}
+		if !strings.Contains(msg, "Ж…") {
+			t.Errorf("expected truncation marker after error text")
+		}
+		if len([]rune(msg)) > maxMessageLength {
+			t.Errorf("failure message exceeds one Telegram message: %d runes", len([]rune(msg)))
+		}
+	})
+
+	t.Run("nil error", func(t *testing.T) {
+		msg := client.formatFailureMessage("ocms", "", nil)
+		if !strings.Contains(msg, "unknown error") {
+			t.Errorf("expected placeholder for nil error, got:\n%s", msg)
+		}
+	})
+}

@@ -392,6 +392,59 @@ func (t *TelegramClient) SendNoEntriesReport(logSourceType, siteName string) err
 	return nil
 }
 
+// maxFailureErrorRunes caps the error text in a failure report, so the
+// message stays within one Telegram message after MarkdownV2 escaping.
+const maxFailureErrorRunes = 1500
+
+// SendFailureReport reports a run that failed and produced no analysis, so
+// the failure does not go unnoticed. Like a Critical report it goes to the
+// archive channel and, when configured, to the alerts channel.
+func (t *TelegramClient) SendFailureReport(logSourceType, siteName string, runErr error) error {
+	message := t.formatFailureMessage(logSourceType, siteName, runErr)
+
+	if err := t.sendToChannel(t.archiveChannel, message); err != nil {
+		return fmt.Errorf("failed to send failure report to archive channel: %w", err)
+	}
+
+	if t.alertsChannel != 0 {
+		if err := t.sendToChannel(t.alertsChannel, message); err != nil {
+			return fmt.Errorf("failed to send failure report to alerts channel: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// formatFailureMessage formats a failure report. The error text has
+// credentials redacted and is cut to maxFailureErrorRunes before escaping.
+func (t *TelegramClient) formatFailureMessage(logSourceType, siteName string, runErr error) string {
+	var msg strings.Builder
+
+	sourceDisplayName := getLogSourceDisplayName(logSourceType)
+	if siteName != "" {
+		fmt.Fprintf(&msg, "❌ *%s Report* \\- %s\n", sourceDisplayName, escapeMarkdown(siteName))
+	} else {
+		fmt.Fprintf(&msg, "❌ *%s Report*\n", sourceDisplayName)
+	}
+	fmt.Fprintf(&msg, "🖥 Host\\: %s\n", escapeMarkdown(t.hostname))
+	fmt.Fprintf(&msg, "📅 Date\\: %s\n", escapeMarkdown(time.Now().Format("2006-01-02 15:04:05")))
+	fmt.Fprintf(&msg, "🌍 Timezone\\: %s\n\n", escapeMarkdown(time.Now().Location().String()))
+
+	errText := "unknown error"
+	if runErr != nil {
+		errText = internalerrors.SanitizeString(runErr.Error())
+	}
+	if utf8.RuneCountInString(errText) > maxFailureErrorRunes {
+		errText = string([]rune(errText)[:maxFailureErrorRunes]) + "…"
+	}
+
+	msg.WriteString("🚫 *Analysis Failed*\n\n")
+	msg.WriteString(escapeMarkdown(errText))
+	msg.WriteString("\n\n_No report was produced\\. The analyzer log on the host has the details\\._")
+
+	return msg.String()
+}
+
 // GetBotInfo returns information about the bot
 func (t *TelegramClient) GetBotInfo() map[string]any {
 	return map[string]any{

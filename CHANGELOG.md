@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   continues to resolve its toolchain from `go.mod`. Source-build
   requirements and Linux installation examples use the same minimum.
 
+### Added
+- A run that fails after the Telegram client is set up now posts an
+  "Analysis Failed" message with the cleaned-up error to the archive
+  channel and, when configured, the alerts channel. Before, a failed run
+  only wrote to the log, so a source could stop reporting without anyone
+  being told. Cancelled runs are not reported, and failures before the
+  Telegram client exists (configuration, database or Telegram setup) still
+  only reach the log.
+
 ### Changed
 - OCMS `main` logs are read from `/var/log/ocms/<SITE_ID>/ocms.log`, where
   ocmsctl sends each site's output, instead of `<INSTANCE_DIR>/logs/ocms.log`.

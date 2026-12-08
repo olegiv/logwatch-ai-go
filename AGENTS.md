@@ -160,6 +160,8 @@ Auto-migrates from v1 to v2. Cleanup: 90 days retention.
 - Graceful degradation: Missing historical context = warning, not failure
 - Database/cleanup errors = warning (notification still succeeds)
 - Fail fast on: config validation, file reading, LLM API, Telegram send
+- A failure after the Telegram client is up is also posted to Telegram
+  (`reportRunFailure` in `cmd/analyzer/main.go`); cancelled runs are not
 
 ## Code Style
 

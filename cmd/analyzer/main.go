@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -132,7 +133,10 @@ func run() int {
 	return exitSuccess
 }
 
-func runAnalyzer(ctx context.Context, cfg *config.Config, log *logging.SecureLogger) error {
+// runAnalyzer returns its error as the named result runErr, so a deferred
+// call can report it to Telegram. It must not be named err: the deferred
+// Close calls below assign to err and would overwrite the result.
+func runAnalyzer(ctx context.Context, cfg *config.Config, log *logging.SecureLogger) (runErr error) {
 	startTime := time.Now()
 
 	// Initialize components
@@ -171,6 +175,10 @@ func runAnalyzer(ctx context.Context, cfg *config.Config, log *logging.SecureLog
 			log.Warn().Err(err).Msg("Failed to close Telegram client")
 		}
 	}(telegramClient)
+	// Registered after Close, so it runs before it.
+	defer func() {
+		reportRunFailure(telegramClient, cfg.LogSourceType, cfg.SelectedSiteName(), runErr, log)
+	}()
 
 	botInfo := telegramClient.GetBotInfo()
 	log.Info().
@@ -409,6 +417,37 @@ func runAnalyzer(ctx context.Context, cfg *config.Config, log *logging.SecureLog
 		Msg("All operations completed successfully")
 
 	return nil
+}
+
+// failureNotifier sends a failure report. *notification.TelegramClient
+// satisfies it.
+type failureNotifier interface {
+	SendFailureReport(logSourceType, siteName string, runErr error) error
+}
+
+// reportRunFailure posts a failed run's error to Telegram, so the failure
+// does not go unnoticed. A cancelled run (SIGINT or SIGTERM) is not reported.
+// A send failure is only logged: the run keeps its own error.
+func reportRunFailure(
+	notifier failureNotifier,
+	logSourceType, siteName string,
+	runErr error,
+	log *logging.SecureLogger,
+) {
+	if runErr == nil || errors.Is(runErr, context.Canceled) {
+		return
+	}
+
+	if err := notifier.SendFailureReport(logSourceType, siteName, runErr); err != nil {
+		if log != nil {
+			log.Warn().Err(err).Msg("Failed to send failure report to Telegram")
+		}
+		return
+	}
+
+	if log != nil {
+		log.Info().Msg("Failure report sent to Telegram")
+	}
 }
 
 // createLLMClient creates the appropriate LLM client based on configuration
