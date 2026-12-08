@@ -15,10 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through `os.Root` inside its directory, only as a regular file (not a link
   or FIFO, and without blocking) that belongs to the site's user or root.
   Explicit `-source-path` and logwatch paths are read as before.
-- Minimum Go version is now 1.27.3, which includes security fixes to
-  `crypto/x509` (used for TLS to the Anthropic and Telegram APIs). CI
-  continues to resolve its toolchain from `go.mod`. Source-build
-  requirements and Linux installation examples use the same minimum.
+- Minimum Go version is now 1.27.5 (0.16.0 required 1.27.2). That brings
+  the security fixes of 1.27.3 to `crypto/x509` (used for TLS to the
+  Anthropic and Telegram APIs), 1.27.4 for GO-2026-6859, and 1.27.5 to
+  `encoding/json`, `mime`, `mime/multipart` and `net/http` (the analyzer
+  talks to both APIs over `net/http` and parses their JSON). CI continues
+  to resolve its toolchain from `go.mod`. Source-build requirements and
+  Linux installation examples use the same minimum.
 
 ### Added
 - A run that fails after the Telegram client is set up now posts an
@@ -35,14 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On a server whose sites the earlier shell scripts set up, upgrade only
   after `ocmsctl migrate` and the sites' next restart.
 - Dependency refresh:
-  - `golang.org/x/text` v0.42.0 -> v0.43.0
-  - `modernc.org/sqlite` v1.60.1 -> v1.61.1
-  - `modernc.org/libc` v1.77.1 -> v1.79.0
-  - `golang.org/x/sys` v0.48.0 -> v0.49.0
+  - `golang.org/x/text` v0.42.0 -> v0.44.0
+  - `modernc.org/sqlite` v1.60.1 -> v1.64.0
+  - `modernc.org/libc` v1.77.1 -> v1.80.1
+  - `golang.org/x/sys` v0.48.0 -> v0.50.0
   - `go.yaml.in/yaml/v3` v3.0.5 -> v3.0.6
+  - `github.com/spf13/afero` v1.15.0 -> v1.16.1
+  - `github.com/spf13/pflag` v1.0.10 -> v1.1.0
+  - `github.com/ncruces/go-strftime` v1.1.0 -> v1.2.0
 
-  `modernc.org/libc` stays at the version `modernc.org/sqlite` v1.61.1
-  requires (v1.79.0, not the latest v1.80.0), and `modernc.org/memory`
+  `modernc.org/libc` stays at the version `modernc.org/sqlite` v1.64.0
+  requires (v1.80.1, not the latest v1.83.0), and `modernc.org/memory`
   stays at v1.12.1 for the same reason.
 
 ### Fixed
