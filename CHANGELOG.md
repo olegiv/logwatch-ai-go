@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timestamp are now matched on drush's `DD/Mon HH:MM` date for yesterday
   and get an epoch rebuilt from their time of day. Entries that do carry
   a timestamp are filtered on it as before.
+- Anthropic prompt fitting no longer gives up with "prompt still exceeds
+  Anthropic context window after 0 compression attempts". When a log's
+  exact token count is more than twice the estimate, its uncompressed
+  estimate already fits the first budget, and the retries shrank the
+  budget too slowly to fall below it, so compression never ran. Each
+  retry now scales from the estimated size of the log it sent, so the
+  next attempt compresses.
 
 ## [0.16.0] - 2026-10-09
 
