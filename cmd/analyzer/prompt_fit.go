@@ -163,8 +163,17 @@ func prepareAnthropicPromptForAnalysis(
 
 		actualLogTokens := max(exactPromptTokens-exactBasePromptTokens, 1)
 
+		// Scale from the estimated size of the log that was sent, not from the
+		// budget. When the estimate undercounts (the exact count can be more than
+		// twice the estimate), uncompressed content sits well below the budget,
+		// and shrinking the budget alone would not reach it within the attempts.
+		sentLogTokens := currentBudget
+		if logSource.Preprocessor != nil {
+			sentLogTokens = min(currentBudget, logSource.Preprocessor.EstimateTokens(logContent))
+		}
+
 		nextBudget := int(math.Floor(
-			float64(currentBudget) *
+			float64(sentLogTokens) *
 				(float64(targetLogTokensExact) / float64(actualLogTokens)) *
 				promptFitAdjustmentFactor,
 		))

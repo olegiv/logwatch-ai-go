@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os/user"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +20,12 @@ import (
 type LogFile struct {
 	Kind string
 	Path string
+	// Within confines the read to this directory (see
+	// analyzer.FileReadOptions.Within); Owner is the system user the file
+	// may belong to besides root. Both are set for a site's logs, which
+	// its user can write and this tool reads as root.
+	Within string
+	Owner  string
 }
 
 // Reader handles reading and validating OCMS log files.
@@ -51,20 +59,28 @@ func (r *Reader) Read(sourcePath string) (string, error) {
 }
 
 func (r *Reader) readRaw(sourcePath string) (string, error) {
-	contentStr, err := analyzer.ReadSourceFileWithGuards(
-		sourcePath,
-		analyzer.FileReadOptions{
-			SourceLabel: "ocms log",
-			MaxSizeMB:   r.maxSizeMB,
-			MaxAge:      24 * time.Hour,
-		},
-		r.validateContent,
-	)
-	if err != nil {
-		return "", err
-	}
+	return r.readFile(LogFile{Path: sourcePath})
+}
 
-	return contentStr, nil
+func (r *Reader) readFile(file LogFile) (string, error) {
+	opts := analyzer.FileReadOptions{
+		SourceLabel: "ocms log",
+		MaxSizeMB:   r.maxSizeMB,
+		MaxAge:      24 * time.Hour,
+		Within:      file.Within,
+	}
+	if file.Owner != "" {
+		owner, err := user.Lookup(file.Owner)
+		if err != nil {
+			return "", fmt.Errorf("owner of %s: %w", file.Path, err)
+		}
+		uid, err := strconv.Atoi(owner.Uid)
+		if err != nil {
+			return "", fmt.Errorf("owner of %s: %w", file.Path, err)
+		}
+		opts.Owners = []int{0, uid}
+	}
+	return analyzer.ReadSourceFileWithGuards(file.Path, opts, r.validateContent)
 }
 
 func (r *Reader) preprocessIfNeeded(content string) (string, error) {
@@ -92,17 +108,21 @@ func (r *Reader) ReadFiles(files []LogFile) (string, error) {
 		return "", fmt.Errorf("no OCMS log files specified")
 	}
 	if len(files) == 1 {
-		return r.Read(files[0].Path)
+		content, err := r.readFile(files[0])
+		if err != nil {
+			return "", err
+		}
+		return r.preprocessIfNeeded(content)
 	}
 
 	var combined strings.Builder
 	var skipped []string
 	written := 0
 	for _, file := range files {
-		content, err := r.readRaw(file.Path)
+		content, err := r.readFile(file)
 		if err != nil {
 			// Tolerate missing rotated files in multi-file mode without a
-			// separate os.Stat call — going through readRaw alone keeps the
+			// separate os.Stat call — going through readFile alone keeps the
 			// existence check and the read in one path lookup, removing a
 			// TOCTOU window.
 			if errors.Is(err, fs.ErrNotExist) {

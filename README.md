@@ -35,7 +35,7 @@ An intelligent log analyzer that uses LLM (Large Language Models) to analyze log
 
 ### Prerequisites
 
-- Go 1.27.4+ (for building from source)
+- Go 1.27.5+ (for building from source)
 - Logwatch installed and configured
 - **LLM Provider** (choose one):
   - Anthropic API key (for cloud-based Claude AI), OR
@@ -433,9 +433,15 @@ per-site log paths in JSON; the analyzer derives them from the registry
 
 Derived OCMS logs:
 
-- `main`: `<INSTANCE_DIR>/logs/ocms.log`
+- `main`: `/var/log/ocms/<SITE_ID>/ocms.log`, where ocmsctl sends each
+  site's output
 - `error`: `<INSTANCE_DIR>/logs/error.log`
 - `all`: both files above, read in that order and analyzed in one report
+
+The analyzer runs as root, and a site's user can write `<INSTANCE_DIR>`.
+Each derived file is therefore read only as a regular file inside its
+directory (no symlink as the file or out of the directory, no FIFO) that
+belongs to the site's user or root.
 
 **OCMS Configuration Fields:**
 

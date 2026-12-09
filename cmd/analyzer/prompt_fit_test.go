@@ -62,8 +62,13 @@ func (m *mockPromptTokenCounter) CountPromptTokens(_ context.Context, systemProm
 	return m.countFunc(systemPrompt, userPrompt)
 }
 
+// scalingBudgetPreprocessor estimates multiplier bytes per token, so the exact
+// count (one token per byte in these tests) is multiplier times its estimate.
+// overshoot > 1 makes ProcessWithBudget return more than the budget allows, as
+// a real compression profile can; zero means 1.
 type scalingBudgetPreprocessor struct {
 	multiplier   float64
+	overshoot    float64
 	processCalls int
 }
 
@@ -77,7 +82,11 @@ func (p *scalingBudgetPreprocessor) Process(content string) (string, error) {
 
 func (p *scalingBudgetPreprocessor) ProcessWithBudget(content string, maxTokens int) (string, error) {
 	p.processCalls++
-	actualSize := min(int(math.Ceil(float64(maxTokens)*p.multiplier)), len(content))
+	overshoot := p.overshoot
+	if overshoot == 0 {
+		overshoot = 1
+	}
+	actualSize := min(int(math.Ceil(float64(maxTokens)*p.multiplier*overshoot)), len(content))
 	actualSize = max(actualSize, 0)
 	return content[:actualSize], nil
 }
@@ -216,7 +225,9 @@ func TestPreparePromptForAnalysisAnthropicNeedsMultipleRecompressions(t *testing
 			return len(systemPrompt) + len(userPrompt), nil
 		},
 	}
-	preprocessor := &scalingBudgetPreprocessor{multiplier: 2.1}
+	// The first compression returns 30% more than its budget, so it does not
+	// fit and a second, recalibrated pass is needed.
+	preprocessor := &scalingBudgetPreprocessor{multiplier: 2.1, overshoot: 1.3}
 	logSource := &analyzer.LogSource{
 		Preprocessor:  preprocessor,
 		PromptBuilder: &testPromptBuilder{},
@@ -243,6 +254,60 @@ func TestPreparePromptForAnalysisAnthropicNeedsMultipleRecompressions(t *testing
 
 	if result.UserPrompt == "" {
 		t.Fatal("expected non-empty user prompt")
+	}
+}
+
+// TestPreparePromptForAnalysisAnthropicHeuristicUndercountStillCompresses
+// covers logs whose exact token count is several times the heuristic
+// estimate while only moderately above the target. The estimate of the raw
+// log already fits the first budget, so compression only starts once a retry
+// budget falls below that estimate.
+func TestPreparePromptForAnalysisAnthropicHeuristicUndercountStillCompresses(t *testing.T) {
+	cfg := &config.Config{
+		EnablePreprocessing: true,
+		AIMaxTokens:         100,
+	}
+	provider := &mockPromptTokenCounter{
+		mockProvider: &mockProvider{
+			providerName: "Anthropic",
+			modelInfo: map[string]any{
+				"context_limit": 4200,
+			},
+		},
+		countFunc: func(systemPrompt, userPrompt string) (int, error) {
+			return len(systemPrompt) + len(userPrompt), nil
+		},
+	}
+	// Exact count is three times the estimate: 2500 bytes estimate at 834
+	// tokens, under the ~2084 log budget, but count as 2500.
+	preprocessor := &scalingBudgetPreprocessor{multiplier: 3}
+	rawLogContent := strings.Repeat("x", 2500)
+	logSource := &analyzer.LogSource{
+		Preprocessor:  preprocessor,
+		PromptBuilder: &testPromptBuilder{},
+	}
+
+	result, err := preparePromptForAnalysis(
+		context.Background(),
+		cfg,
+		provider,
+		logSource,
+		"system",
+		rawLogContent,
+		"",
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("preparePromptForAnalysis() error = %v", err)
+	}
+
+	if preprocessor.processCalls != 1 {
+		t.Fatalf("expected 1 recompression, got %d", preprocessor.processCalls)
+	}
+
+	if len(result.LogContent) >= len(rawLogContent) {
+		t.Fatalf("expected compressed log content, got %d >= %d", len(result.LogContent), len(rawLogContent))
 	}
 }
 
