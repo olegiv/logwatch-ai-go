@@ -334,7 +334,8 @@ environment if the initialized model differs from the file.
 Haiku 5.5 runs adaptive thinking by default. The client selects response
 blocks by type and parses only text, so thinking blocks do not become the
 analysis. Thinking shares `AI_MAX_TOKENS` with the response: a small budget
-can end before the JSON is complete, causing `failed to parse analysis`.
+can end before the JSON is complete, causing `failed to parse analysis`
+(see [the next section](#failed-to-parse-analysis-no-json-object-found-in-response)).
 Start at 8,000; if output is truncated, increase the setting up to 16,000
 and retry. If a report still does not fit, reduce its scope. The client
 does not expose an effort setting or automatic model fallback.
@@ -348,6 +349,59 @@ output; see [the cost guide](COST_OPTIMIZATION.md).
 API requests must omit non-default sampling parameters and assistant prefill.
 The current client already omits these. See
 [Anthropic's migration guide](https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide).
+
+### "failed to parse analysis: no JSON object found in response"
+
+**Symptom:**
+```
+Analysis failed error="LLM analysis failed: failed to parse analysis: no JSON object found in response"
+```
+
+The run exits with status 1 and posts an "Analysis Failed" message to
+Telegram. It may happen only on some days, when a busy log needs a longer
+answer.
+
+**Cause:** The reply was most likely cut off at `AI_MAX_TOKENS` before the
+JSON object was complete. With Haiku 5.5, adaptive thinking shares this limit
+with the JSON answer, so long reasoning or a long report can use it up. The
+analyzer does not log why a reply stopped, so check how close successful runs
+come to the limit:
+
+```bash
+sqlite3 -readonly /opt/logwatch-ai/data/summaries.db \
+  "SELECT log_source_type, site_name, MAX(output_tokens), COUNT(*)
+   FROM summaries
+   WHERE timestamp >= date('now', '-30 days')
+   GROUP BY log_source_type, site_name;"
+```
+
+`output_tokens` includes thinking. Successful runs close to the limit, for
+example above 7,000 with the default 8,000, point to truncation.
+
+**Solution:** Raise the limit in `.env` (allowed range: 1000-16000) and check
+the next run:
+
+```dotenv
+AI_MAX_TOKENS=16000
+```
+
+A value outside the range stops every run at startup with a configuration
+error, which is printed but not sent to Telegram.
+
+Raising the limit has two side effects:
+
+- **Less room for the log.** The reply's allowance comes out of the context
+  window. For Anthropic, the input budget is 200,000 minus `AI_MAX_TOKENS`
+  minus a 2,000-token margin: 190,000 at the default and 182,000 at 16,000.
+  Large logs are compressed a little more to fit. Other providers also
+  reserve `AI_MAX_TOKENS` from their context limit.
+- **Longer replies take longer.** If runs start to time out with
+  `context deadline exceeded`, raise `AI_TIMEOUT_SECONDS` too (default 120,
+  allowed range: 30-600).
+
+Cost rises only by the output tokens a run actually uses. If the error
+continues at 16,000, the limit is not the cause; see
+[Report an Issue](#report-an-issue).
 
 ### Claude API: "Rate Limit Exceeded"
 
@@ -678,8 +732,8 @@ echo "HTTPS_PROXY=http://proxy.example.com:8080" >> /opt/logwatch-ai/.env
 # 4. Test proxy
 curl -x http://proxy.example.com:8080 https://api.anthropic.com
 
-# 5. Increase timeout if network is slow
-# (Currently hardcoded to 120s, requires code change if needed)
+# 5. If the network is slow, raise AI_TIMEOUT_SECONDS in .env
+# (default 120, allowed range: 30-600)
 ```
 
 ### Proxy Authentication Required
