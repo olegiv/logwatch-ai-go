@@ -53,8 +53,9 @@ const maxConfigFileSize = 1 << 20 // 1 MiB
 
 // supportedVersions lists the exclusions.json schema versions this build
 // understands. "1.0" is accepted for backward compatibility; "1.1" adds the
-// optional `logwatch` and `drupal` scope lists; "1.2" adds optional `ocms`.
-var supportedVersions = []string{"1.0", "1.1", "1.2"}
+// optional `logwatch` and `drupal` scope lists; "1.2" adds optional `ocms`
+// "1.3" adds optional Logwatch `trusted_ips`, and "1.4" adds SSH fingerprints.
+var supportedVersions = []string{"1.0", "1.1", "1.2", "1.3", "1.4"}
 
 // maxPatternsPerList caps the number of patterns allowed in any single list
 // (global, logwatch, drupal, or a single sites entry). Set to a value that
@@ -76,12 +77,14 @@ const maxPatternRunes = 200
 //   - logwatch runs: global (system) + logwatch (user)
 //   - drupal runs:   global (system) + drupal + sites[siteID] (both user)
 type Config struct {
-	Version  string              `json:"version"`
-	Global   []string            `json:"global,omitempty"`
-	Logwatch []string            `json:"logwatch,omitempty"`
-	Drupal   []string            `json:"drupal,omitempty"`
-	OCMS     []string            `json:"ocms,omitempty"`
-	Sites    map[string][]string `json:"sites,omitempty"`
+	Version                string              `json:"version"`
+	Global                 []string            `json:"global,omitempty"`
+	Logwatch               []string            `json:"logwatch,omitempty"`
+	Drupal                 []string            `json:"drupal,omitempty"`
+	OCMS                   []string            `json:"ocms,omitempty"`
+	Sites                  map[string][]string `json:"sites,omitempty"`
+	TrustedIPs             []string            `json:"trusted_ips,omitempty"`
+	TrustedSSHFingerprints []string            `json:"trusted_ssh_fingerprints,omitempty"`
 }
 
 // Validate checks the configuration for structural errors. It is called
@@ -106,6 +109,12 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := validatePatternList("ocms", c.OCMS); err != nil {
+		return err
+	}
+	if _, err := c.TrustedIPPrefixes(); err != nil {
+		return err
+	}
+	if _, err := c.SSHFingerprints(); err != nil {
 		return err
 	}
 

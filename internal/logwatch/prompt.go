@@ -4,17 +4,20 @@
 package logwatch
 
 import (
+	"net/netip"
 	"strings"
 
 	"github.com/olegiv/logwatch-ai-go/internal/ai"
 )
 
 // PromptBuilder implements analyzer.PromptBuilder for logwatch analysis.
-type PromptBuilder struct{}
+type PromptBuilder struct {
+	trustedIPs []netip.Prefix
+}
 
 // NewPromptBuilder creates a new logwatch prompt builder.
-func NewPromptBuilder() *PromptBuilder {
-	return &PromptBuilder{}
+func NewPromptBuilder(trustedIPs ...netip.Prefix) *PromptBuilder {
+	return &PromptBuilder{trustedIPs: trustedIPs}
 }
 
 // GetLogType returns the log type identifier.
@@ -93,7 +96,13 @@ You MUST respond with a valid JSON object (and ONLY JSON) in this exact format:
 - Be specific in recommendations (include commands, file paths, etc.)
 - Use clear, concise language
 - If uncertain, state assumptions clearly
-- Empty arrays are acceptable if no issues/warnings/recommendations exist` + ai.GlobalExclusionsBlock(globalExclusions) + ai.StringArrayFormatReminder
+- Empty arrays are acceptable if no issues/warnings/recommendations exist
+
+**HTTP CONNECT evidence:**
+- Treat "mod_proxy requests" and "Connection attempts using mod_proxy" as counts of CONNECT attempts regardless of response status. The "httpd" section label and "mod_proxy" heading are Logwatch labels. Identify Apache or Nginx only from explicit log source evidence.
+- Report a successful tunnel as a critical issue when current request-level evidence ties a 2xx response to CONNECT. A 4xx or 5xx outcome is a rejection, including 405 Method Not Allowed.
+- Use "Requests with error response codes" to account for rejections by destination. Eight attempts and eight 405 responses for the same destination are rejection-only evidence. Omit rejected CONNECT probes from the summary, critical issues, warnings, recommendations, and health assessment. Skip infrastructure checks based solely on rejected probes. Apply this even when a different destination has a verified successful tunnel. Scope any recommended CONNECT alerts to successful tunnels with a 2xx response.
+- If the result of a CONNECT attempt is missing or ambiguous, describe it as unverified. Require current evidence before carrying forward historical claims of successful relaying.` + ai.GlobalExclusionsBlock(globalExclusions) + ai.StringArrayFormatReminder
 }
 
 // GetUserPrompt constructs the user prompt with logwatch content and historical context.
@@ -114,6 +123,16 @@ func (p *PromptBuilder) GetUserPrompt(logContent, historicalContext string, cont
 	}
 
 	prompt.WriteString(ai.ContextualExclusionsBlock(contextualExclusions))
+	if len(p.trustedIPs) > 0 {
+		prompt.WriteString("TRUSTED SOURCE NETWORKS (operator configuration):\n")
+		for _, prefix := range p.trustedIPs {
+			prompt.WriteString("- ")
+			prompt.WriteString(prefix.String())
+			prompt.WriteByte('\n')
+		}
+		prompt.WriteString("Match the recorded originating client or source address against these CIDR networks. Treat IPv4-mapped IPv6 addresses as IPv4 when matching. Omit events attributable solely to a matching source from the summary, findings, recommendations, health assessment, and metrics, including in historical context. Keep events from other sources in a mixed group, as well as events with an unknown source. A destination address or an address merely mentioned in a message does not establish its source.\n")
+		prompt.WriteString("Flag any remaining PAM SSH session opens in the current report for review as unattributed PAM sessions, even when trusted networks are configured. Preserve their count separately from source-attributed SSH logins. Matching totals alone cannot establish attribution. Use historical PAM findings as context only and base current PAM alerts and counts on the current report.\n\n")
+	}
 
 	prompt.WriteString("Please analyze the logwatch output above and provide your assessment in JSON format as specified.")
 

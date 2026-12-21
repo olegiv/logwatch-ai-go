@@ -74,6 +74,40 @@ func TestPromptBuilder_GetSystemPrompt(t *testing.T) {
 	assertContains(t, prompt, requiredElements, "GetSystemPrompt()")
 }
 
+func TestPromptBuilder_InterpretsHTTPConnectEvidence(t *testing.T) {
+	pb := NewPromptBuilder()
+	assertContains(t, pb.GetSystemPrompt(nil), []string{
+		`"Connection attempts using mod_proxy" as counts of CONNECT attempts`,
+		`The "httpd" section label and "mod_proxy" heading are Logwatch labels`,
+		"current request-level evidence ties a 2xx response to CONNECT",
+		"A 4xx or 5xx outcome is a rejection, including 405 Method Not Allowed",
+		"Eight attempts and eight 405 responses for the same destination are rejection-only evidence",
+		"Omit rejected CONNECT probes from the summary, critical issues, warnings, recommendations, and health assessment",
+		"Apply this even when a different destination has a verified successful tunnel",
+		"Scope any recommended CONNECT alerts to successful tunnels with a 2xx response",
+		"missing or ambiguous, describe it as unverified",
+		"Require current evidence before carrying forward historical claims of successful relaying",
+	}, "CONNECT guidance")
+
+	report := `--------------------- httpd Begin ------------------------
+
+ Connection attempts using mod_proxy:
+    192.0.2.25 -> example.net:443: 8 Time(s)
+
+ Requests with error response codes
+    405 Method Not Allowed
+       example.net:443: 8 Time(s)
+
+ ---------------------- httpd End -------------------------`
+	history := "Previous summary called the eight attempts successful relays."
+	assertContains(t, pb.GetUserPrompt(report, history, nil), []string{
+		"Connection attempts using mod_proxy:",
+		"192.0.2.25 -> example.net:443: 8 Time(s)",
+		"405 Method Not Allowed\n       example.net:443: 8 Time(s)",
+		history,
+	}, "CONNECT input")
+}
+
 func TestPromptBuilder_GetSystemPrompt_IncludesGlobalExclusions(t *testing.T) {
 	pb := NewPromptBuilder()
 	patterns := []string{"TLS certificate validation failures", "deprecated PHP warning"}

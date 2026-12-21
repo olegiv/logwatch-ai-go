@@ -1,0 +1,37 @@
+#!/usr/bin/perl
+# Copyright (c) 2026 Oleg Ivanchenko
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+use strict;
+use warnings;
+use Fcntl qw(O_CREAT O_EXCL O_NOFOLLOW O_WRONLY);
+
+# Wrap the distribution's PAM service and copy only the SSH session-open
+# inputs it actually receives. The generator owns the private capture directory.
+my $service = '/usr/share/logwatch/scripts/services/pam_unix';
+my $directory = $ENV{'LOGWATCH_AI_PAM_CAPTURE_DIR'} || '';
+my $capture;
+if ($directory =~ m{\A/tmp/logwatch-ai-report\.[A-Za-z0-9]+\z} &&
+    -d $directory && -o $directory && !-l $directory) {
+    sysopen($capture, "$directory/pam-input.partial", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600)
+        or undef $capture;
+}
+if (!$capture) {
+    exec $^X, $service or die "Cannot run Logwatch PAM service: $!";
+}
+
+open(my $vendor, '|-', $^X, $service) or die "Cannot run Logwatch PAM service: $!";
+my $complete = 1;
+my $bytes = 0;
+while (my $line = <STDIN>) {
+    print {$vendor} $line or die "Cannot write to Logwatch PAM service: $!";
+    if ($complete && $line =~ /pam_unix\(sshd:session\): session opened for user /) {
+        $bytes += length($line);
+        $complete = $bytes < 16 * 1024 * 1024 && (print {$capture} $line);
+    }
+}
+close($vendor) or die "Logwatch PAM service failed";
+$complete = close($capture) && $complete;
+if ($complete) {
+    rename "$directory/pam-input.partial", "$directory/pam-input";
+}
