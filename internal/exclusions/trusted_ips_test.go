@@ -62,3 +62,27 @@ func TestValidateTrustedIPs(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateTrustedSSHFingerprints(t *testing.T) {
+	const fingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	for _, tc := range []struct {
+		name, version string
+		ips, keys     []string
+		valid         bool
+	}{
+		{"fingerprint and trusted IP", "1.4", []string{"192.0.2.10"}, []string{fingerprint}, true},
+		{"existing IP-only config", "1.3", []string{"192.0.2.10"}, nil, true},
+		{"missing trusted IP", "1.4", nil, []string{fingerprint}, false},
+		{"old version", "1.3", []string{"192.0.2.10"}, []string{fingerprint}, false},
+		{"wrong format", "1.4", []string{"192.0.2.10"}, []string{"SHA256:short"}, false},
+		{"duplicate fingerprint", "1.4", []string{"192.0.2.10"}, []string{fingerprint, fingerprint}, false},
+		{"case-distinct fingerprints", "1.4", []string{"192.0.2.10"}, []string{fingerprint, "SHA256:a" + strings.Repeat("A", 42)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Version: tc.version, TrustedIPs: tc.ips, TrustedSSHFingerprints: tc.keys}
+			if err := cfg.Validate(); (err == nil) != tc.valid {
+				t.Fatalf("Validate() = %v, want valid=%t", err, tc.valid)
+			}
+		})
+	}
+}

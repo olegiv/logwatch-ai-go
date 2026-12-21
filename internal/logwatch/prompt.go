@@ -131,7 +131,7 @@ func (p *PromptBuilder) GetUserPrompt(logContent, historicalContext string, cont
 			prompt.WriteByte('\n')
 		}
 		prompt.WriteString("Match the recorded originating client or source address against these CIDR networks. Treat IPv4-mapped IPv6 addresses as IPv4 when matching. Omit events attributable solely to a matching source from the summary, findings, recommendations, health assessment, and metrics, including in historical context. Keep events from other sources in a mixed group, as well as events with an unknown source. A destination address or an address merely mentioned in a message does not establish its source.\n")
-		prompt.WriteString("Keep PAM SSH session-open totals without a recorded source visible in the summary or metrics as unattributed PAM sessions. Preserve the reported count separately from source-attributed SSH login counts. Matching totals cannot link PAM sessions to specific SSH logins, so retain uncertainty about their origin and flag any independent evidence of a problem.\n\n")
+		prompt.WriteString("Flag any remaining PAM SSH session opens in the current report for review as unattributed PAM sessions, even when trusted networks are configured. Preserve their count separately from source-attributed SSH logins. Matching totals alone cannot establish attribution. Use historical PAM findings as context only and base current PAM alerts and counts on the current report.\n\n")
 	}
 
 	prompt.WriteString("Please analyze the logwatch output above and provide your assessment in JSON format as specified.")

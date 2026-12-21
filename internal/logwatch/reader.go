@@ -23,6 +23,13 @@ type Reader struct {
 	maxTokens           int
 	preprocessor        *Preprocessor
 	trustedIPs          []netip.Prefix
+	trustedFingerprints []string
+}
+
+// WithTrustedSSHFingerprints enables journal-backed SSH PAM correlation.
+func (r *Reader) WithTrustedSSHFingerprints(fingerprints []string) *Reader {
+	r.trustedFingerprints = fingerprints
+	return r
 }
 
 // NewReader creates a new logwatch reader
@@ -50,6 +57,9 @@ func (r *Reader) Read(sourcePath string) (string, error) {
 	)
 	if err != nil {
 		return "", err
+	}
+	if len(r.trustedFingerprints) > 0 {
+		contentStr = r.correlatePAMReport(sourcePath, contentStr)
 	}
 	if len(r.trustedIPs) > 0 {
 		contentStr = filterTrustedSSHLogins(contentStr, r.trustedIPs)

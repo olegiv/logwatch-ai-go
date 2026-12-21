@@ -106,11 +106,56 @@ if [ ! -d "$OUTPUT_DIR" ]; then
     mkdir -p "$OUTPUT_DIR"
 fi
 
+# Keep the report and PAM input in a private directory until publication.
+WORK_DIR=$(mktemp -d /tmp/logwatch-ai-report.XXXXXXXXXXXXXXXX)
+trap '
+    find "$WORK_DIR" -maxdepth 1 -type f -delete
+    rmdir -- "$WORK_DIR"
+' EXIT
+
+publish_file() {
+    # Publish to the literal pathname even when an existing name is a directory.
+    # Stage on the destination filesystem if the report lives on another mount.
+    /usr/bin/perl -MFile::Basename=dirname -MFile::Copy=copy -MFile::Temp=tempdir -e '
+        my ($source, $destination) = @ARGV;
+        exit if rename($source, $destination);
+        die "Cannot publish $destination: $!\n" unless $!{EXDEV};
+
+        umask 077;
+        my $dir = tempdir(".logwatch-publish.XXXXXXXX", DIR => dirname($destination), CLEANUP => 1);
+        my $staged = "$dir/output";
+        my $mode = (stat $source)[2] & 0777;
+        copy($source, $staged) or die "Cannot stage $destination: $!\n";
+        chmod($mode, $staged) or die "Cannot set permissions on $staged: $!\n";
+        rename($staged, $destination) or die "Cannot publish $destination: $!\n";
+    ' -- "$1" "$2"
+}
+
+publish_pam_evidence() {
+    [[ "$EUID" -eq 0 && -s "$WORK_DIR/pam-input" ]] || return 1
+    [[ "$RANGE" == today || "$RANGE" == yesterday ]] || return 1
+
+    local day year month day_of_month start end digest
+    day=$(LC_ALL=C awk 'NR <= 20 && /^[[:space:]]*\( [0-9][0-9][0-9][0-9]-[A-Za-z][A-Za-z][A-Za-z]-[0-9][0-9] \)[[:space:]]*$/ { print $2; exit }' "$WORK_DIR/report") || return 1
+    [[ -n "$day" ]] || return 1
+    IFS=- read -r year month day_of_month <<< "$day"
+    start=$(LC_ALL=C date -d "$day_of_month $month $year 00:00:00" +%s) || return 1
+    end=$(LC_ALL=C date -d "$day_of_month $month $year 00:00:00 1 day" +%s) || return 1
+    printf '\nLogwatch AI PAM evidence: %s\n' "$(basename "$WORK_DIR")" >> "$WORK_DIR/report" || return 1
+    digest=$(sha256sum "$WORK_DIR/report" | awk '{print $1}') || return 1
+    (
+        umask 077
+        printf 'logwatch-ai-pam-v1 %s %s %s %s\n' "$digest" "$day" "$start" "$end" &&
+            cat "$WORK_DIR/pam-input"
+    ) > "$WORK_DIR/pam-evidence" || return 1
+    publish_file "$WORK_DIR/pam-evidence" "$OUTPUT_PATH.pam-evidence"
+}
+
 # Generate logwatch report
 log "Generating logwatch report with $LOGWATCH_BIN..."
-if "$LOGWATCH_BIN" \
+if LOGWATCH_AI_PAM_CAPTURE_DIR="$WORK_DIR" "$LOGWATCH_BIN" \
     --output file \
-    --filename "$OUTPUT_PATH" \
+    --filename "$WORK_DIR/report" \
     --format text \
     --detail "$DETAIL_LEVEL" \
     --range "$RANGE" 2>&1 | while read -r line; do
@@ -119,12 +164,16 @@ if "$LOGWATCH_BIN" \
 
     log "Logwatch report generated successfully"
 
+    if publish_pam_evidence; then
+        log "Published evidence for PAM session correlation"
+    fi
     # Set permissions so the analyzer can read it (owner+group readable, not world-readable)
-    if chmod 640 "$OUTPUT_PATH" 2>/dev/null; then
+    if chmod 640 "$WORK_DIR/report" 2>/dev/null; then
         log "File permissions set to 640"
     else
         log "WARNING: Failed to set file permissions on $OUTPUT_PATH"
     fi
+    publish_file "$WORK_DIR/report" "$OUTPUT_PATH"
 
     # Log file size for monitoring
     if [[ "$OSTYPE" == "darwin"* ]]; then

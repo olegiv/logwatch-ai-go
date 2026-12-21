@@ -34,6 +34,9 @@ type FileReadOptions struct {
 	Within string
 	// Owners, when set, are the only uids the file may belong to.
 	Owners []int
+
+	// OwnerOnly rejects group and other permission bits on the opened file.
+	OwnerOnly bool
 }
 
 // ReadSourceFileWithGuards reads a text source file after common safety checks.
@@ -80,6 +83,9 @@ func ReadSourceFileWithGuards(
 
 	if fileInfo.Mode().Perm()&0o400 == 0 {
 		return "", fmt.Errorf("%s file is not readable: %s", opts.SourceLabel, sourcePath)
+	}
+	if opts.OwnerOnly && fileInfo.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("%w: %s requires owner-only permissions", ErrUnsafeSource, opts.SourceLabel)
 	}
 
 	maxBytes := int64(opts.MaxSizeMB) * 1024 * 1024

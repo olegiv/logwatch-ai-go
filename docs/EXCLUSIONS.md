@@ -39,12 +39,13 @@ If the file is absent the feature is a silent no-op.
 
 ```json
 {
-  "version": "1.3",
+  "version": "1.4",
   "trusted_ips": [
     "192.0.2.10",
     "198.51.100.0/24",
     "2001:db8:42::/48"
   ],
+  "trusted_ssh_fingerprints": [],
   "global": [
     "TLS certificate validation failures"
   ],
@@ -70,8 +71,9 @@ If the file is absent the feature is a silent no-op.
 
 | Field      | Meaning                                                                                                  |
 |------------|----------------------------------------------------------------------------------------------------------|
-| `version`  | Config format version. Use `"1.3"` for trusted IPs. Existing `"1.0"`, `"1.1"`, and `"1.2"` files are accepted. |
-| `trusted_ips` | Source addresses or networks to exclude from Logwatch system reports. Requires `"1.3"`. |
+| `version`  | Config format version. Use `"1.4"` for SSH fingerprints. Existing `"1.0"` through `"1.3"` files are accepted. |
+| `trusted_ips` | Source addresses or networks to exclude from Logwatch system reports. Requires `"1.3"` or later. |
+| `trusted_ssh_fingerprints` | Approved public-key fingerprints for SSH PAM correlation. Requires `"1.4"` and `trusted_ips`. |
 | `global`   | Applies to every run. Rendered into the **system prompt** (stable, cache-friendly for Anthropic).        |
 | `logwatch` | Applies only to logwatch runs. Rendered into the **user prompt**. (v1.1 only.)                           |
 | `drupal`   | Applies only to Drupal watchdog runs, regardless of site. Rendered into the **user prompt**. (v1.1.)     |
@@ -114,15 +116,42 @@ The analyzer uses exact IP and network matching to remove entries from the
 Logwatch successful SSH login table before analysis. For example, a root
 login from `192.0.2.10` is omitted when that address is listed, while a root
 login from another address stays in the report input. This rule uses the
-source IP recorded by SSH regardless of the login key. PAM session-open
-totals without a recorded source remain in the report as unattributed
-sessions. Those totals alone cannot link sessions to a trusted IP.
+source IP recorded by SSH regardless of the login key.
 
 For other Logwatch findings and historical summaries, the analyzer instructs
 the model to suppress events attributable solely to a trusted source and to
 retain events with an unknown or untrusted source. That part is best-effort.
 The list applies only to Logwatch system reports. The configured networks
 are included in the model prompt.
+
+### SSH PAM session correlation
+
+Use version `"1.4"` and add `trusted_ssh_fingerprints` alongside
+`trusted_ips`. List the full `SHA256:…` fingerprints of approved public
+keys, as printed by `ssh-keygen -lf <public-key-file>`. Fingerprints and
+raw journal records stay local.
+
+On a Linux system using systemd and Debian's Logwatch layout, install
+`scripts/logwatch-pam-unix` at `/etc/logwatch/scripts/services/pam_unix`
+as a root-owned service wrapper with mode `0755` and update the installed
+`scripts/generate-logwatch.sh` from this repository. The wrapper delegates
+to the packaged PAM service at `/usr/share/logwatch/scripts/services/pam_unix`.
+Keep existing custom service behavior when integrating the wrapper.
+The root cron job uses the same generator arguments. The generator writes
+the captured PAM input and the generation-time window to a private
+`<report>.pam-evidence` file bound to the exact report.
+
+The analyzer checks that the captured PAM event identities match the
+local journal for that window and host. It omits an open only when a
+successful public-key authentication for the same account, boot and SSH
+process ID preceded it by at most 30 seconds, and both the recorded source
+IP and key are trusted. The aggregate count for that PAM row must also
+agree. Unmatched or ambiguous opens remain available for review.
+
+The analyzer needs read access to the system journal and the root-owned
+evidence file. Missing, stale, or inconsistent evidence preserves the full
+reported PAM count. Existing version `"1.3"` configurations continue to
+filter the SSH login table by IP and preserve the PAM totals.
 
 ### Best-effort guarantee
 
@@ -155,8 +184,10 @@ disabled for that run.
 
 `exclusions.json` is validated on load. The analyzer refuses to start if:
 
-- `version` is missing or is outside the supported range `"1.0"`–`"1.3"`.
-- `trusted_ips` is populated with a version other than `"1.3"`.
+- `version` is missing or is outside the supported range `"1.0"`–`"1.4"`.
+- `trusted_ips` is populated with a version older than `"1.3"`.
+- `trusted_ssh_fingerprints` is populated without version `"1.4"`
+  and `trusted_ips`, or contains an invalid or duplicate fingerprint.
 - A trusted IP or mask is invalid, repeats a canonical network, or increases
   the trusted list past 50 entries.
 - Any pattern is blank or whitespace-only.

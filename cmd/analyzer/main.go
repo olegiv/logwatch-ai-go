@@ -520,6 +520,10 @@ func createLogSource(cfg *config.Config) (*analyzer.LogSource, error) {
 		if err != nil {
 			return nil, err
 		}
+		fingerprints, err := cfg.Exclusions.SSHFingerprints()
+		if err != nil {
+			return nil, err
+		}
 		return &analyzer.LogSource{
 			Type: analyzer.LogSourceLogwatch,
 			Reader: logwatch.NewReader(
@@ -527,7 +531,7 @@ func createLogSource(cfg *config.Config) (*analyzer.LogSource, error) {
 				false, // Reader preprocessing disabled — handled by preparePromptForAnalysis
 				cfg.MaxPreprocessingTokens,
 				trustedIPs...,
-			),
+			).WithTrustedSSHFingerprints(fingerprints),
 			Preprocessor:  logwatch.NewPreprocessor(cfg.MaxPreprocessingTokens),
 			PromptBuilder: logwatch.NewPromptBuilder(trustedIPs...),
 		}, nil
