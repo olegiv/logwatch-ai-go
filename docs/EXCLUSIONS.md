@@ -39,7 +39,12 @@ If the file is absent the feature is a silent no-op.
 
 ```json
 {
-  "version": "1.2",
+  "version": "1.3",
+  "trusted_ips": [
+    "192.0.2.10",
+    "198.51.100.0/24",
+    "2001:db8:42::/48"
+  ],
   "global": [
     "TLS certificate validation failures"
   ],
@@ -65,7 +70,8 @@ If the file is absent the feature is a silent no-op.
 
 | Field      | Meaning                                                                                                  |
 |------------|----------------------------------------------------------------------------------------------------------|
-| `version`  | Config format version. `"1.2"` (recommended), `"1.1"` (no `ocms` list), or `"1.0"` (global+sites only). |
+| `version`  | Config format version. Use `"1.3"` for trusted IPs. Existing `"1.0"`, `"1.1"`, and `"1.2"` files are accepted. |
+| `trusted_ips` | Source addresses or networks to exclude from Logwatch system reports. Requires `"1.3"`. |
 | `global`   | Applies to every run. Rendered into the **system prompt** (stable, cache-friendly for Anthropic).        |
 | `logwatch` | Applies only to logwatch runs. Rendered into the **user prompt**. (v1.1 only.)                           |
 | `drupal`   | Applies only to Drupal watchdog runs, regardless of site. Rendered into the **user prompt**. (v1.1.)     |
@@ -95,6 +101,28 @@ ignored for Logwatch/OCMS runs. Unknown site IDs fall back to just `drupal`.
   "Good" analysis, not a "Bad" status with the findings silently removed.
 - Order within a list does not change behavior. Patterns are de-duplicated
   case-insensitively at load time.
+
+### Trusted source IPs
+
+Set `trusted_ips` in the `exclusions.json` used by the Logwatch host. Use a
+single IPv4 or IPv6 address, a CIDR range such as `198.51.100.0/24`, or a
+dotted IPv4 netmask such as `198.51.100.0/255.255.255.0`. Host bits in masks
+are normalized to the network. A single address matches only that address.
+IPv4-mapped IPv6 addresses are evaluated as IPv4 sources.
+
+The analyzer uses exact IP and network matching to remove entries from the
+Logwatch successful SSH login table before analysis. For example, a root
+login from `192.0.2.10` is omitted when that address is listed, while a root
+login from another address stays in the report input. This rule uses the
+source IP recorded by SSH regardless of the login key. PAM session-open
+totals without a recorded source remain in the report as unattributed
+sessions. Those totals alone cannot link sessions to a trusted IP.
+
+For other Logwatch findings and historical summaries, the analyzer instructs
+the model to suppress events attributable solely to a trusted source and to
+retain events with an unknown or untrusted source. That part is best-effort.
+The list applies only to Logwatch system reports. The configured networks
+are included in the model prompt.
 
 ### Best-effort guarantee
 
@@ -127,7 +155,10 @@ disabled for that run.
 
 `exclusions.json` is validated on load. The analyzer refuses to start if:
 
-- `version` is missing or is anything other than `"1.0"` or `"1.1"`.
+- `version` is missing or is outside the supported range `"1.0"`–`"1.3"`.
+- `trusted_ips` is populated with a version other than `"1.3"`.
+- A trusted IP or mask is invalid, repeats a canonical network, or increases
+  the trusted list past 50 entries.
 - Any pattern is blank or whitespace-only.
 - The same pattern appears twice (case-insensitively) in the same list.
 - Any site key is empty.

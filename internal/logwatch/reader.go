@@ -6,6 +6,7 @@ package logwatch
 
 import (
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/olegiv/logwatch-ai-go/internal/analyzer"
@@ -21,15 +22,17 @@ type Reader struct {
 	enablePreprocessing bool
 	maxTokens           int
 	preprocessor        *Preprocessor
+	trustedIPs          []netip.Prefix
 }
 
 // NewReader creates a new logwatch reader
-func NewReader(maxSizeMB int, enablePreprocessing bool, maxTokens int) *Reader {
+func NewReader(maxSizeMB int, enablePreprocessing bool, maxTokens int, trustedIPs ...netip.Prefix) *Reader {
 	return &Reader{
 		maxSizeMB:           maxSizeMB,
 		enablePreprocessing: enablePreprocessing,
 		maxTokens:           maxTokens,
 		preprocessor:        NewPreprocessor(maxTokens),
+		trustedIPs:          trustedIPs,
 	}
 }
 
@@ -47,6 +50,9 @@ func (r *Reader) Read(sourcePath string) (string, error) {
 	)
 	if err != nil {
 		return "", err
+	}
+	if len(r.trustedIPs) > 0 {
+		contentStr = filterTrustedSSHLogins(contentStr, r.trustedIPs)
 	}
 
 	// Apply preprocessing if enabled

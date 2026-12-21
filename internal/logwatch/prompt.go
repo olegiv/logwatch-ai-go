@@ -4,17 +4,20 @@
 package logwatch
 
 import (
+	"net/netip"
 	"strings"
 
 	"github.com/olegiv/logwatch-ai-go/internal/ai"
 )
 
 // PromptBuilder implements analyzer.PromptBuilder for logwatch analysis.
-type PromptBuilder struct{}
+type PromptBuilder struct {
+	trustedIPs []netip.Prefix
+}
 
 // NewPromptBuilder creates a new logwatch prompt builder.
-func NewPromptBuilder() *PromptBuilder {
-	return &PromptBuilder{}
+func NewPromptBuilder(trustedIPs ...netip.Prefix) *PromptBuilder {
+	return &PromptBuilder{trustedIPs: trustedIPs}
 }
 
 // GetLogType returns the log type identifier.
@@ -120,6 +123,16 @@ func (p *PromptBuilder) GetUserPrompt(logContent, historicalContext string, cont
 	}
 
 	prompt.WriteString(ai.ContextualExclusionsBlock(contextualExclusions))
+	if len(p.trustedIPs) > 0 {
+		prompt.WriteString("TRUSTED SOURCE NETWORKS (operator configuration):\n")
+		for _, prefix := range p.trustedIPs {
+			prompt.WriteString("- ")
+			prompt.WriteString(prefix.String())
+			prompt.WriteByte('\n')
+		}
+		prompt.WriteString("Match the recorded originating client or source address against these CIDR networks. Treat IPv4-mapped IPv6 addresses as IPv4 when matching. Omit events attributable solely to a matching source from the summary, findings, recommendations, health assessment, and metrics, including in historical context. Keep events from other sources in a mixed group, as well as events with an unknown source. A destination address or an address merely mentioned in a message does not establish its source.\n")
+		prompt.WriteString("Keep PAM SSH session-open totals without a recorded source visible in the summary or metrics as unattributed PAM sessions. Preserve the reported count separately from source-attributed SSH login counts. Matching totals cannot link PAM sessions to specific SSH logins, so retain uncertainty about their origin and flag any independent evidence of a problem.\n\n")
+	}
 
 	prompt.WriteString("Please analyze the logwatch output above and provide your assessment in JSON format as specified.")
 

@@ -516,15 +516,20 @@ func createLLMClient(ctx context.Context, cfg *config.Config, log *logging.Secur
 func createLogSource(cfg *config.Config) (*analyzer.LogSource, error) {
 	switch cfg.LogSourceType {
 	case "logwatch":
+		trustedIPs, err := cfg.Exclusions.TrustedIPPrefixes()
+		if err != nil {
+			return nil, err
+		}
 		return &analyzer.LogSource{
 			Type: analyzer.LogSourceLogwatch,
 			Reader: logwatch.NewReader(
 				cfg.MaxLogSizeMB,
 				false, // Reader preprocessing disabled — handled by preparePromptForAnalysis
 				cfg.MaxPreprocessingTokens,
+				trustedIPs...,
 			),
 			Preprocessor:  logwatch.NewPreprocessor(cfg.MaxPreprocessingTokens),
-			PromptBuilder: logwatch.NewPromptBuilder(),
+			PromptBuilder: logwatch.NewPromptBuilder(trustedIPs...),
 		}, nil
 
 	case "drupal_watchdog":
