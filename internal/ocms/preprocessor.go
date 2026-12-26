@@ -10,7 +10,8 @@ import (
 
 // Preprocessor wraps logwatch preprocessing for OCMS log content.
 type Preprocessor struct {
-	inner *logwatch.Preprocessor
+	inner     *logwatch.Preprocessor
+	maxTokens int
 }
 
 var (
@@ -21,7 +22,8 @@ var (
 // NewPreprocessor creates a new OCMS preprocessor.
 func NewPreprocessor(maxTokens int) *Preprocessor {
 	return &Preprocessor{
-		inner: logwatch.NewPreprocessor(maxTokens),
+		inner:     logwatch.NewPreprocessor(maxTokens),
+		maxTokens: maxTokens,
 	}
 }
 
@@ -32,12 +34,27 @@ func (p *Preprocessor) EstimateTokens(content string) int {
 
 // Process preprocesses content when needed.
 func (p *Preprocessor) Process(content string) (string, error) {
-	return p.inner.Process(content)
+	return p.ProcessWithBudget(content, p.maxTokens)
 }
 
 // ProcessWithBudget preprocesses content against a dynamic token budget.
 func (p *Preprocessor) ProcessWithBudget(content string, maxTokens int) (string, error) {
-	return p.inner.ProcessWithBudget(content, maxTokens)
+	if maxTokens <= 0 {
+		maxTokens = p.maxTokens
+	}
+	if !p.ShouldProcess(content, maxTokens) {
+		return content, nil
+	}
+	// Leave at least three quarters of the budget for unrelated evidence.
+	evidence, rest := formEvidence(content, maxTokens/4)
+	if evidence == "" {
+		return p.inner.ProcessWithBudget(content, maxTokens)
+	}
+	processed, err := p.inner.ProcessWithBudget(rest, maxTokens-p.EstimateTokens(evidence)-1)
+	if err != nil {
+		return "", err
+	}
+	return evidence + processed, nil
 }
 
 // ShouldProcess reports whether preprocessing is needed.

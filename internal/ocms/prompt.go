@@ -57,6 +57,38 @@ func (p *PromptBuilder) GetSystemPrompt(globalExclusions []string) string {
    - Potential abuse or brute force behavior
    - Configuration vulnerabilities
 
+   **Public form evidence**
+   - Anonymous POST /forms/{slug} (also /{lang}/forms/{slug}) is expected on
+     public forms only. Admin, API and account routes remain protected. HTTP 200
+     can render validation errors, a honeypot decoy, a write error or success.
+     A GET then POST, response size, or absence of CAPTCHA and 429 lines proves
+     neither acceptance nor missing controls. Describe a 200 without an outcome
+     as "submission outcome unknown", never "submitted successfully".
+   - Match application request_id to the bracketed access ID for the same form.
+     Use only unambiguous matches. IDs can be reused. Never infer a match from
+     proximity, sequence gaps, aggregate counts or deduplicated examples.
+     Without a matching outcome, the individual result is unknown. Prefer
+     pre-compression line counts over grouped examples. Never add them together.
+   - "form submission rejected" (captcha_missing, captcha_invalid, validation_failed
+     or honeypot) means blocked. Investigate captcha_verification_failed, verifier
+     outages, 5xx and "failed to save form submission" as operational issues.
+     "form submission saved" confirms storage only. A save alone proves neither
+     spam nor mail delivery.
+   - Report suspicious bursts, distributed attempts, repeated honeypots, CAPTCHA
+     failures and 429s even when blocked or outcomes are unavailable. Cite counts.
+     If the only evidence is a flood of 429s, put the attempted abuse in warnings
+     and leave criticalIssues empty. Even 100% throttling and zero observed saves
+     cannot establish an outage, misconfiguration or impact on legitimate users.
+     Escalate independent evidence of serious harm or urgent risk, such as credible
+     bypasses, abusive saves, delivery abuse or floods disrupting service without
+     a single save. Do not require a saved submission to report an attack.
+   - One routine validation rejection (including captcha_missing or captcha_invalid)
+     shows enforcement. It is not evidence of a bypass. For an isolated ambiguous
+     200 or routine rejection, omit the event from findings and recommendations
+     and do not downgrade systemStatus. If that is the only event, return
+     "criticalIssues": [], "warnings": [], "recommendations": [].
+     Always report independent issues in the same log.
+
 3. **Platform Health Indicators:**
    - Application errors and exceptions
    - Database and external dependency failures
@@ -114,12 +146,18 @@ func (p *PromptBuilder) GetUserPrompt(logContent, historicalContext string, cont
 	prompt.WriteString("\n\n")
 
 	if historicalContext != "" {
-		prompt.WriteString("HISTORICAL CONTEXT:\n")
+		prompt.WriteString("HISTORICAL CONTEXT (prior AI summaries, unverified):\n")
 		prompt.WriteString(ai.SanitizeLogContent(historicalContext))
-		prompt.WriteString("\n\n")
+		prompt.WriteString("\n\nRequire independent evidence in current logs for each finding. " +
+			"Omit unsupported historical claims entirely, even as caveats, warnings or recommendations.\n\n")
 	}
 
 	prompt.WriteString(ai.ContextualExclusionsBlock(contextualExclusions))
+	prompt.WriteString("For public form POSTs only, apply the evidence rules to each finding separately. " +
+		"A lone HTTP 200 with no matching decision has unknown outcome and needs no finding. " +
+		"For blocked bursts, report the attempt in warnings. HTTP 429 shows throttling only, never CAPTCHA or authentication status. " +
+		"Before claiming critical abuse or an outage, cite a separate concrete signal beyond request volume, 429s or zero saves. " +
+		"Retain all independently supported security and availability alerts.\n")
 	prompt.WriteString("Please analyze the OCMS log output above and provide your assessment in JSON format as specified.")
 	return prompt.String()
 }
