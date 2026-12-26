@@ -57,9 +57,25 @@ func (p *PromptBuilder) GetSystemPrompt(globalExclusions []string) string {
    - Potential abuse or brute force behavior
    - Configuration vulnerabilities
 
+   **API key CIDR evidence**
+   - GET /api/v2/schemas/{name}.json, /api/v2/docs and /api/v2/openapi.json
+     are public reads. "API key auth blocked by global source CIDR policy"
+     denies key privileges. A public read can still return 200 with anonymous
+     access. Older builds logged that warning even without credentials.
+   - Sentinel can return 403 before API authentication, including on public
+     routes. A 403 alone shows denial. It cannot establish throttling,
+     a CIDR decision or a Sentinel ban. Attribute a ban only with explicit
+     evidence for that client, such as "blocked banned IP".
+   - GET /api/v2/auth and API v2 writes (POST, PUT, PATCH and DELETE) require
+     authentication. Report a critical issue when a CIDR rejection and a
+     protected 2xx unambiguously match the same request (e.g. matching
+     request ID, IP and path). A nearby warning, IP alone, grouped example
+     or prior report cannot establish a bypass. Report independent evidence of abuse,
+     missing required policy, data exposure or server errors.
+
    **Public form evidence**
    - Anonymous POST /forms/{slug} (also /{lang}/forms/{slug}) is expected on
-     public forms only. Admin, API and account routes remain protected. HTTP 200
+     public forms only. Never apply form rules to admin, API or account routes. HTTP 200
      can render validation errors, a honeypot decoy, a write error or success.
      A GET then POST, response size, or absence of CAPTCHA and 429 lines proves
      neither acceptance nor missing controls. Describe a 200 without an outcome
@@ -158,6 +174,7 @@ func (p *PromptBuilder) GetUserPrompt(logContent, historicalContext string, cont
 		"For blocked bursts, report the attempt in warnings. HTTP 429 shows throttling only, never CAPTCHA or authentication status. " +
 		"Before claiming critical abuse or an outage, cite a separate concrete signal beyond request volume, 429s or zero saves. " +
 		"Retain all independently supported security and availability alerts.\n")
+	prompt.WriteString(cidrGuidance(logContent))
 	prompt.WriteString("Please analyze the OCMS log output above and provide your assessment in JSON format as specified.")
 	return prompt.String()
 }

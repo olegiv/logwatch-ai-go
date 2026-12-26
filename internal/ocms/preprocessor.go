@@ -45,8 +45,10 @@ func (p *Preprocessor) ProcessWithBudget(content string, maxTokens int) (string,
 	if !p.ShouldProcess(content, maxTokens) {
 		return content, nil
 	}
-	// Leave at least three quarters of the budget for unrelated evidence.
-	evidence, rest := formEvidence(content, maxTokens/4)
+	// Reserve at most a quarter each for forms and API policy evidence.
+	forms, rest := formEvidence(content, maxTokens/4)
+	api, rest := cidrEvidence(rest, maxTokens/4)
+	evidence := forms + api
 	if evidence == "" {
 		return p.inner.ProcessWithBudget(content, maxTokens)
 	}
