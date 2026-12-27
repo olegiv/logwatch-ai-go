@@ -132,22 +132,38 @@ publish_file() {
 }
 
 publish_pam_evidence() {
-    [[ "$EUID" -eq 0 && -s "$WORK_DIR/pam-input" ]] || return 1
+    # Log only fixed stage names and a count. A failure here leaves the
+    # report available for analysis with all unattributed rows intact.
+    PAM_STATE=not_root
+    [[ "$EUID" -eq 0 ]] || return 1
+    PAM_STATE=unsupported_range
     [[ "$RANGE" == today || "$RANGE" == yesterday ]] || return 1
+    PAM_STATE=no_capture
+    [[ -f "$WORK_DIR/pam-input" ]] || return 1
+    PAM_STATE=no_opens
+    [[ -s "$WORK_DIR/pam-input" ]] || return 1
 
     local day year month day_of_month start end digest
+    PAM_STATE=invalid_window
     day=$(LC_ALL=C awk 'NR <= 20 && /^[[:space:]]*\( [0-9][0-9][0-9][0-9]-[A-Za-z][A-Za-z][A-Za-z]-[0-9][0-9] \)[[:space:]]*$/ { print $2; exit }' "$WORK_DIR/report") || return 1
     [[ -n "$day" ]] || return 1
     IFS=- read -r year month day_of_month <<< "$day"
     start=$(LC_ALL=C date -d "$day_of_month $month $year 00:00:00" +%s) || return 1
     end=$(LC_ALL=C date -d "$day_of_month $month $year 00:00:00 1 day" +%s) || return 1
+    PAM_STATE=staging_failed
+    PAM_ROWS=$(awk 'END { print NR }' "$WORK_DIR/pam-input") || return 1
     printf '\nLogwatch AI PAM evidence: %s\n' "$(basename "$WORK_DIR")" >> "$WORK_DIR/report" || return 1
     digest=$(sha256sum "$WORK_DIR/report" | awk '{print $1}') || return 1
     (
-        umask 077
+        # Open the capture after setting the private mask, regardless of cron defaults.
+        umask 077 || exit 1
+        exec > "$WORK_DIR/pam-evidence" || exit 1
+        # A default ACL can override the mask. Require private access before writing.
+        chmod 0600 "$WORK_DIR/pam-evidence" || exit 1
         printf 'logwatch-ai-pam-v1 %s %s %s %s\n' "$digest" "$day" "$start" "$end" &&
             cat "$WORK_DIR/pam-input"
-    ) > "$WORK_DIR/pam-evidence" || return 1
+    ) || return 1
+    PAM_STATE=publish_failed
     publish_file "$WORK_DIR/pam-evidence" "$OUTPUT_PATH.pam-evidence"
 }
 
@@ -165,7 +181,9 @@ if LOGWATCH_AI_PAM_CAPTURE_DIR="$WORK_DIR" "$LOGWATCH_BIN" \
     log "Logwatch report generated successfully"
 
     if publish_pam_evidence; then
-        log "Published evidence for PAM session correlation"
+        log "Published evidence for PAM session correlation records=$PAM_ROWS"
+    else
+        log "PAM evidence unavailable result=$PAM_STATE"
     fi
     # Set permissions so the analyzer can read it (owner+group readable, not world-readable)
     if chmod 640 "$WORK_DIR/report" 2>/dev/null; then

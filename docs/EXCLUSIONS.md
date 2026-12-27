@@ -116,7 +116,7 @@ The analyzer uses exact IP and network matching to remove entries from the
 Logwatch successful SSH login table before analysis. For example, a root
 login from `192.0.2.10` is omitted when that address is listed, while a root
 login from another address stays in the report input. This rule uses the
-source IP recorded by SSH regardless of the login key.
+source IP recorded by SSH when no trusted SSH fingerprints are configured.
 
 For other Logwatch findings and historical summaries, the analyzer instructs
 the model to suppress events attributable solely to a trusted source and to
@@ -139,7 +139,9 @@ to the packaged PAM service at `/usr/share/logwatch/scripts/services/pam_unix`.
 Keep existing custom service behavior when integrating the wrapper.
 The root cron job uses the same generator arguments. The generator writes
 the captured PAM input and the generation-time window to a private
-`<report>.pam-evidence` file bound to the exact report.
+`<report>.pam-evidence` file bound to the exact report. The generator sets
+mode `0600` before writing the capture and skips evidence publication if
+it cannot set that mode. The report remains available.
 
 The analyzer checks that the captured PAM event identities match the
 local journal for that window and host. It omits an open only when a
@@ -147,6 +149,21 @@ successful public-key authentication for the same account, boot and SSH
 process ID preceded it by at most 30 seconds, and both the recorded source
 IP and key are trusted. The aggregate count for that PAM row must also
 agree. Unmatched or ambiguous opens remain available for review.
+
+With fingerprint checks enabled, the successful login table also requires
+evidence for the account and source. The analyzer removes a group only
+when every login in it has a verified pair and the full count agrees.
+Mixed groups remain intact and may include verified logins. Never count
+the entire group as unexplained sessions. When the prompt cannot fit the
+full table, the compressor reports omitted table lines separately. A line
+can represent more than one login.
+
+The generator logs the captured record count or the stage that prevented
+publication. The analyzer logs aggregate counts for captured rows, journal
+opens, verified pairs and removals before compression. Compare these
+counts for the same run. A journal mismatch can occur even with equal
+counts because the event identities must match. These diagnostics omit
+account names, source addresses, fingerprints and raw journal entries.
 
 The analyzer needs read access to the system journal and the root-owned
 evidence file. Missing, stale, or inconsistent evidence preserves the full

@@ -11,6 +11,7 @@ import (
 
 	"github.com/olegiv/logwatch-ai-go/internal/config"
 	"github.com/olegiv/logwatch-ai-go/internal/exclusions"
+	"github.com/olegiv/logwatch-ai-go/internal/logwatch"
 )
 
 func TestLogwatchTrustedIPsReachAnalysis(t *testing.T) {
@@ -107,6 +108,46 @@ func TestLogwatchTrustedIPsReachAnalysis(t *testing.T) {
 				if strings.Contains(prompt, unexpected) {
 					t.Errorf("analysis prompt still contains filtered SSH data %q", unexpected)
 				}
+			}
+		})
+	}
+}
+
+func TestLogwatchKeyPolicyNeedsEvidence(t *testing.T) {
+	const fingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	const login = "192.0.2.10: 1 Time"
+	const report = " --------------------- SSHD Begin --------------------\n Users logging in through sshd:\n    root:\n       " + login + "\n --------------------- SSHD End --------------------\n"
+	path := filepath.Join(t.TempDir(), "report")
+	if err := os.WriteFile(path, []byte(report), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, mode string
+		ips, keys  []string
+		keep       bool
+	}{
+		{"no configuration", "not_configured", nil, nil, true},
+		{"address only", "ip_only", []string{"192.0.2.10"}, nil, false},
+		{"fingerprints without capture", "capture_unavailable", []string{"192.0.2.10"}, []string{fingerprint}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{LogSourceType: "logwatch", MaxLogSizeMB: 1, Exclusions: &exclusions.Config{Version: "1.4", TrustedIPs: tc.ips, TrustedSSHFingerprints: tc.keys}}
+			source, err := createLogSource(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var mode string
+			source.Reader.(*logwatch.Reader).SetPAMReporter(func(s logwatch.PAMStats) { mode = s.Status })
+			input, err := source.Reader.Read(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := source.PromptBuilder.GetUserPrompt(input, "", nil)
+			if mode != tc.mode || strings.Contains(prompt, login) != tc.keep || strings.Contains(prompt, fingerprint) || strings.Contains(prompt, "a trusted address alone is insufficient") != (len(tc.keys) > 0) {
+				t.Fatal("reader and prompt disagree on login evidence")
+			}
+			if strings.Contains(prompt, "address-only rule below to other events only") != (len(tc.keys) > 0) {
+				t.Error("address-only exclusion must respect the SSH key requirement")
 			}
 		})
 	}

@@ -24,6 +24,12 @@ type Reader struct {
 	preprocessor        *Preprocessor
 	trustedIPs          []netip.Prefix
 	trustedFingerprints []string
+	reportPAM           func(PAMStats)
+}
+
+// SetPAMReporter receives only aggregate diagnostics, never journal records.
+func (r *Reader) SetPAMReporter(report func(PAMStats)) {
+	r.reportPAM = report
 }
 
 // WithTrustedSSHFingerprints enables journal-backed SSH PAM correlation.
@@ -58,11 +64,18 @@ func (r *Reader) Read(sourcePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(r.trustedFingerprints) > 0 {
-		contentStr = r.correlatePAMReport(sourcePath, contentStr)
+	var stats PAMStats
+	switch {
+	case len(r.trustedFingerprints) > 0:
+		contentStr, stats = r.correlatePAMReport(sourcePath, contentStr)
+	case len(r.trustedIPs) > 0:
+		contentStr = filterTrustedSSHLogins(contentStr, r.trustedIPs, nil)
+		stats.Status = "ip_only"
+	default:
+		stats.Status = "not_configured"
 	}
-	if len(r.trustedIPs) > 0 {
-		contentStr = filterTrustedSSHLogins(contentStr, r.trustedIPs)
+	if r.reportPAM != nil {
+		r.reportPAM(stats)
 	}
 
 	// Apply preprocessing if enabled

@@ -46,18 +46,32 @@ type pamSessionTotal struct {
 	trusted  int
 }
 
-func correlatePAMSessions(events []sshAuthEvent, day reportDay, networks []netip.Prefix, fingerprints []string) map[string]pamSessionTotal {
+type loginSource struct {
+	user string
+	addr netip.Addr
+}
+
+func correlatePAMSessions(events []sshAuthEvent, day reportDay, networks []netip.Prefix, fingerprints []string) (map[string]pamSessionTotal, map[loginSource]pamSessionTotal) {
 	totals := make(map[string]pamSessionTotal)
+	logins := make(map[loginSource]pamSessionTotal)
 	processes := make(map[sshProcess][]sshAuthEvent)
 	for _, event := range events {
 		if event.at.Before(day.start.Add(-sshPAMMatchWindow)) || event.at.After(day.end.Add(sshPAMMatchWindow)) {
 			continue
 		}
 		processes[event.process] = append(processes[event.process], event)
-		if event.pamRow != "" && inReportDay(event.at, day) {
+		if !inReportDay(event.at, day) {
+			continue
+		}
+		if event.pamRow != "" {
 			total := totals[event.pamRow]
 			total.observed++
 			totals[event.pamRow] = total
+		} else {
+			key := loginSource{event.user, event.source}
+			total := logins[key]
+			total.observed++
+			logins[key] = total
 		}
 	}
 
@@ -76,12 +90,18 @@ func correlatePAMSessions(events []sshAuthEvent, day reportDay, networks []netip
 					total := totals[session.pamRow]
 					total.trusted++
 					totals[session.pamRow] = total
+					if inReportDay(login.at, day) {
+						key := loginSource{login.user, login.source}
+						total = logins[key]
+						total.trusted++
+						logins[key] = total
+					}
 				}
 			}
 			first = end
 		}
 	}
-	return totals
+	return totals, logins
 }
 
 func inReportDay(at time.Time, day reportDay) bool {
@@ -94,14 +114,9 @@ func trustedPAMPair(login, session sshAuthEvent, day reportDay, networks []netip
 		slices.ContainsFunc(networks, func(network netip.Prefix) bool { return network.Contains(login.source) })
 }
 
-func filterTrustedPAMSessions(report string, totals map[string]pamSessionTotal) string {
-	if len(totals) == 0 {
-		return report
-	}
-
+func pamOpenRows(lines []string) map[string][]int {
 	// Logwatch's indentation distinguishes services, categories and individual
-	// rows. Only rewrite the sshd Sessions Opened rows in its pam_unix section.
-	lines := strings.Split(report, "\n")
+	// rows. Only count sshd Sessions Opened in the pam_unix section.
 	var inPAM, inSSH, inOpens bool
 	rows := make(map[string][]int)
 	for i, line := range lines {
@@ -126,11 +141,24 @@ func filterTrustedPAMSessions(report string, totals map[string]pamSessionTotal) 
 			}
 		}
 	}
+	return rows
+}
 
-	for row, positions := range rows {
-		total := totals[row]
-		if len(positions) != 1 || total.trusted == 0 {
-			continue
+func filterTrustedPAMSessions(report string, totals map[string]pamSessionTotal) (string, int) {
+	if len(totals) == 0 {
+		return report, 0
+	}
+	lines := strings.Split(report, "\n")
+	rows := pamOpenRows(lines)
+	// A partial or duplicate table cannot establish the complete input.
+	if len(rows) != len(totals) {
+		return report, 0
+	}
+	removed := 0
+	for row, total := range totals {
+		positions := rows[row]
+		if len(positions) != 1 {
+			return report, 0
 		}
 		i := positions[0]
 		fields := pamReportRow.FindStringSubmatch(lines[i])
@@ -138,13 +166,17 @@ func filterTrustedPAMSessions(report string, totals map[string]pamSessionTotal) 
 		// The journal and report must agree on the full aggregate before using
 		// the individually attributed opens to reduce its count.
 		if err != nil || count != total.observed || total.trusted > count {
+			return report, 0
+		}
+		if total.trusted == 0 {
 			continue
 		}
+		removed += total.trusted
 		if count == total.trusted {
 			lines[i] = ""
 		} else {
 			lines[i] = fields[1] + row + ": " + strconv.Itoa(count-total.trusted) + " Time(s)" + fields[4]
 		}
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), removed
 }

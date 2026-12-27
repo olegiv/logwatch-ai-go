@@ -13,6 +13,7 @@ import (
 	"github.com/olegiv/logwatch-ai-go/internal/config"
 	internalerrors "github.com/olegiv/logwatch-ai-go/internal/errors"
 	"github.com/olegiv/logwatch-ai-go/internal/logging"
+	"github.com/olegiv/logwatch-ai-go/internal/ocms"
 )
 
 const (
@@ -36,6 +37,13 @@ func preparePromptForAnalysis(
 	contextualExclusions []string,
 	log *logging.SecureLogger,
 ) (*promptPreparationResult, error) {
+	// Correlate before sampling can hide a reused request ID. Include the
+	// same evidence in base prompt sizing and every retry.
+	if builder, ok := logSource.PromptBuilder.(*ocms.PromptBuilder); ok {
+		source := *logSource
+		source.PromptBuilder = builder.WithRequestEvidence(rawLogContent)
+		logSource = &source
+	}
 	if llmClient.GetProviderName() == "Anthropic" {
 		counter, ok := llmClient.(ai.PromptTokenCounter)
 		if !ok {

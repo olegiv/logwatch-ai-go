@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	accessID  = regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \[([^\] ]+)\] "\S+ \S+ HTTP/[\d.]+" from \S+ - \d{3}(?:\s|$)`)
 	apiAccess = regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (?:\[([^\] ]+)\] )?"(GET|POST|PUT|PATCH|DELETE) ` +
 		`(?:https?://[^/? ]+)?(/api/v2/[^? ]+)(?:\?[^ ]*)? HTTP/[\d.]+" from ([^ ]+) - (\d{3})(?: |$)`)
 	policyMessage = regexp.MustCompile(`^time=\S+ level=\w+ msg="API key auth blocked[^"]*" `)
@@ -94,7 +95,6 @@ func cidrGuidance(content string) string {
 		return ""
 	}
 	denials := indexedDenials(content)
-	accessID := regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \[([^\] ]+)\] "\S+ \S+ HTTP/[\d.]+" from \S+ - \d{3}(?:\s|$)`)
 	var hasAccess, hasSuccess bool
 	for line := range strings.Lines(content) {
 		m := apiAccess.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
@@ -130,7 +130,8 @@ func cidrGuidance(content string) string {
 		}
 	}
 	if hasSuccess {
-		return common + "A successful protected request alone is normal. Require independent evidence that its source was denied.\n"
+		return common + "A successful protected request alone is normal. No unambiguous CIDR conflict was identified. " +
+			"Do not infer a unique match from compressed examples. Require independent evidence that its source was denied.\n"
 	}
 	return common + "No protected request success was identified in the parsed access lines. " +
 		"If the only activity is public reads and denials, return \"criticalIssues\": [], \"warnings\": [], \"recommendations\": [] with no status downgrade.\n"
