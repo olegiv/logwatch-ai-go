@@ -94,10 +94,14 @@ func cidrGuidance(content string) string {
 		return ""
 	}
 	denials := indexedDenials(content)
+	accessID := regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \[([^\] ]+)\] "\S+ \S+ HTTP/[\d.]+" from \S+ - \d{3}(?:\s|$)`)
 	var hasAccess, hasSuccess bool
 	for line := range strings.Lines(content) {
 		m := apiAccess.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
 		if m == nil {
+			if other := accessID.FindStringSubmatch(line); other != nil && denials[other[1]] != nil {
+				denials[other[1]].ambiguous = true
+			}
 			continue
 		}
 		hasAccess = true
