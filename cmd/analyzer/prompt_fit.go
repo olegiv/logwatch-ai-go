@@ -37,11 +37,11 @@ func preparePromptForAnalysis(
 	contextualExclusions []string,
 	log *logging.SecureLogger,
 ) (*promptPreparationResult, error) {
-	// Count once on the complete input. Include the result in base prompt
-	// sizing and every retry, even when the examples have been compressed.
+	// Correlate before sampling can hide a reused request ID. Include the
+	// same evidence in base prompt sizing and every retry.
 	if builder, ok := logSource.PromptBuilder.(*ocms.PromptBuilder); ok {
 		source := *logSource
-		source.PromptBuilder = builder.WithFormEvidence(rawLogContent)
+		source.PromptBuilder = builder.WithRequestEvidence(rawLogContent)
 		logSource = &source
 	}
 	if llmClient.GetProviderName() == "Anthropic" {

@@ -14,6 +14,7 @@ import (
 type PromptBuilder struct {
 	siteName     string
 	formEvidence string
+	cidrEvidence *string
 }
 
 var _ analyzer.PromptBuilder = (*PromptBuilder)(nil)
@@ -21,6 +22,15 @@ var _ analyzer.PromptBuilder = (*PromptBuilder)(nil)
 // NewPromptBuilder creates a new OCMS prompt builder.
 func NewPromptBuilder() *PromptBuilder {
 	return &PromptBuilder{}
+}
+
+// WithRequestEvidence binds counts and fixed guidance to the complete input
+// for this run. Even an empty CIDR result takes precedence over examples.
+func (p PromptBuilder) WithRequestEvidence(content string) *PromptBuilder {
+	p.formEvidence = formOutcomes(content)
+	guidance := cidrGuidance(content)
+	p.cidrEvidence = &guidance
+	return &p
 }
 
 // SetSiteName sets the site name for display in prompts.
@@ -187,7 +197,11 @@ func (p *PromptBuilder) GetUserPrompt(logContent, historicalContext string, cont
 		"For blocked bursts, report the attempt in warnings. HTTP 429 shows throttling only, never CAPTCHA or authentication status. " +
 		"Before claiming critical abuse or an outage, cite a separate concrete signal beyond request volume, 429s or zero saves. " +
 		"Retain all independently supported security and availability alerts.\n")
-	prompt.WriteString(cidrGuidance(logContent))
+	if p.cidrEvidence != nil {
+		prompt.WriteString(*p.cidrEvidence)
+	} else {
+		prompt.WriteString(cidrGuidance(logContent))
+	}
 	prompt.WriteString("Please analyze the OCMS log output above and provide your assessment in JSON format as specified.")
 	return prompt.String()
 }

@@ -263,6 +263,60 @@ func TestTraversalAfterSectionCut(t *testing.T) {
 	}
 }
 
+func TestTraversalCountsExcludeLogwatchAggregates(t *testing.T) {
+	const heading = "404 Not Found\n"
+	const request = "GET /?file=../../private.txt 200 1831\n"
+	for _, row := range []string{
+		"/?file=../../private.txt: 200 Time(s)",
+		"/?file=../../private.txt: 200 Times",
+		"GET /?file=../../private.txt: 200 Time(s)",
+		"GET /?file=../../private.txt HTTP/1.1: 200 Time(s)",
+	} {
+		block := heading + "    " + row + "\n"
+		probes, rest := traversalEvidence(block+strings.Repeat(request, 100), 100)
+		if rest != block || !strings.Contains(probes, "200=100") || strings.Contains(probes, row) {
+			t.Errorf("occurrence count separated from its response heading: %q", row)
+		}
+	}
+}
+
+func TestTraversalCountsExcludeFilesystemErrors(t *testing.T) {
+	const probe = "GET /../x\n"
+	const diagnostic = "[ERROR] /srv/app/../cache: permission denied"
+	p := NewPreprocessor(500)
+	raw := diagnostic + "\n" + strings.Repeat(probe, 200)
+	got, err := p.Process(raw)
+	if err != nil || p.EstimateTokens(got) > 500 {
+		t.Fatalf("compression failed or exceeded budget: %v", err)
+	}
+	prompt := NewPromptBuilder().GetUserPrompt(got, "", nil)
+	assertContains(t, prompt, []string{diagnostic, "unknown=200", probe}, "filesystem diagnostic with request flood")
+	if probes, rest := traversalEvidence(diagnostic, 100); probes != "" || rest != diagnostic {
+		t.Fatal("isolated filesystem diagnostic counted as a request")
+	}
+}
+
+func TestTraversalGuidanceRequiresHTTPRequest(t *testing.T) {
+	const reminder = "For traversal attempts"
+	const request = "GET /?file=..%2fprivate.txt HTTP/1.1"
+	p := NewPromptBuilder()
+	assertContains(t, p.GetSystemPrompt(nil), []string{"HTTP request target", "filesystem"}, "request scope")
+	for _, diagnostic := range []string{
+		"[ERROR] /srv/app/../cache: permission denied",
+		"open /srv/..%2fcache: no such file",
+		`[fixture] "GET / HTTP/1.1" 200 123 "https://example.test/../x" "agent"`,
+	} {
+		if strings.Contains(p.GetUserPrompt(diagnostic, request, nil), reminder) {
+			t.Error("traversal guidance triggered by a diagnostic, referer or history")
+		}
+	}
+	for _, line := range []string{request, "GET /../x", `[fixture] "` + request + `" 403 12`} {
+		if !strings.Contains(p.GetUserPrompt("routine\n"+line, "", nil), reminder) {
+			t.Error("missing guidance for an HTTP traversal attempt")
+		}
+	}
+}
+
 func TestTraversalFloodPreservesIncidents(t *testing.T) {
 	const confirmed = "ERROR confirmed file disclosure for ../../private.txt"
 	const outage = "CRITICAL database offline"

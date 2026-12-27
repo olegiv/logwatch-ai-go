@@ -11,6 +11,41 @@ import (
 	"github.com/olegiv/logwatch-ai-go/internal/config"
 )
 
+func TestCIDRGuidanceBeforeTraversalCompression(t *testing.T) {
+	const denied = `time=2026-12-25T08:15:10Z level=WARN msg="API key auth blocked by global source CIDR policy" ip=192.0.2.1 path=/api/v2/auth request_id=test/1`
+	const success = `2026/12/25 08:15:10 [test/1] "GET /api/v2/auth HTTP/1.1" from 192.0.2.1 - 200 114B in 1ms`
+	const other = `2026/12/25 08:15:11 [test/1] "GET /?file=../../private.txt HTTP/1.1" from 192.0.2.1 - 403 14B in 1ms`
+	const short = `2026/12/25 08:15:12 [test/2] "GET /../x HTTP/1.1" from 192.0.2.1 - 403 14B in 1ms`
+	cfg := &config.Config{LogSourceType: "ocms", EnablePreprocessing: true, AIMaxTokens: 1000}
+	src, err := createLogSource(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &mockProvider{providerName: "offline", modelInfo: map[string]any{"context_limit": 8000}}
+	for _, tc := range []struct {
+		name, extra string
+		conflict    bool
+	}{
+		{"reused on omitted route", other + "\n", false},
+		{"unique protected request", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := denied + "\n" + success + "\n" + tc.extra + strings.Repeat(short+"\n", 400)
+			result, err := preparePromptForAnalysis(t.Context(), cfg, provider, src, src.PromptBuilder.GetSystemPrompt(nil), raw, "", nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			logs := result.LogContent
+			if !strings.Contains(logs, denied) || !strings.Contains(logs, success) || strings.Contains(logs, other) || strings.Count(logs, short) != 1 {
+				t.Fatal("expected a protected pair and only the shortest traversal example")
+			}
+			if strings.Contains(result.UserPrompt, "Report the protected request conflict") != tc.conflict {
+				t.Errorf("wrong CIDR guidance after compression, want conflict=%t", tc.conflict)
+			}
+		})
+	}
+}
+
 func TestFormEvidenceAcrossPromptFits(t *testing.T) {
 	const post = `2026/12/26 %02d:00:00 [test/%d] "POST /forms/contact HTTP/1.1" from 192.0.2.1 - 200 120B in 1ms`
 	const rejection = `time=2026-12-26T23:00:00Z level=INFO msg="form submission rejected" form_id=1 form_slug=contact request_id=test/23 reason=captcha_missing`

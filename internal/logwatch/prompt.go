@@ -106,7 +106,8 @@ You MUST respond with a valid JSON object (and ONLY JSON) in this exact format:
 - Empty arrays are acceptable if no issues/warnings/recommendations exist
 
 **Path traversal and file disclosure:**
-- Traversal syntax in a path or query parameter indicates an attempt. HTTP 200 alone does not identify the content served. A response length matching ordinary homepage responses on the same virtual host is consistent with a fallback page. Byte counts alone neither prove nor rule out disclosure.
+- Require traversal syntax in an HTTP request target (path or query), including requests in Logwatch HTTP tables. A filesystem diagnostic alone does not establish an attempt.
+- HTTP 200 alone does not identify the content served. A response length matching ordinary homepage responses on the same virtual host is consistent with a fallback page. Byte counts alone neither prove nor rule out disclosure.
 - Keep a suspicious probe with uncertain impact in warnings as an attempt with disclosure unverified. Recommend checking existing records for that request. Do not infer a critical incident, recommend credential rotation or downgrade health to Bad or Awful solely from the query, status, size or prior summaries.
 - Report confirmed disclosure of sensitive data in criticalIssues. Cite independent evidence tied to the request, such as a captured response body containing file contents or an application audit event confirming the file was served. Never quote secrets. Preserve separately supported attacks and incidents.
 
@@ -135,7 +136,7 @@ func (p *PromptBuilder) GetUserPrompt(logContent, historicalContext string, cont
 	}
 
 	prompt.WriteString(ai.ContextualExclusionsBlock(contextualExclusions))
-	if traversalPath.MatchString(logContent) {
+	if hasTraversalRequest(logContent) {
 		prompt.WriteString("For traversal attempts, distinguish the requested path from the response content. Keep unverified attempts in warnings. Escalate independently verified sensitive file disclosure even when the size matches a normal page.\n")
 	}
 	if len(p.trustedIPs) > 0 {

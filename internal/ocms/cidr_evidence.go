@@ -130,7 +130,8 @@ func cidrGuidance(content string) string {
 		}
 	}
 	if hasSuccess {
-		return common + "A successful protected request alone is normal. Require independent evidence that its source was denied.\n"
+		return common + "A successful protected request alone is normal. No unambiguous CIDR conflict was identified. " +
+			"Do not infer a unique match from compressed examples. Require independent evidence that its source was denied.\n"
 	}
 	return common + "No protected request success was identified in the parsed access lines. " +
 		"If the only activity is public reads and denials, return \"criticalIssues\": [], \"warnings\": [], \"recommendations\": [] with no status downgrade.\n"

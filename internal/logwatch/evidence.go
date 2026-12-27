@@ -54,11 +54,33 @@ func fitTables(tables, label string, budget int) string {
 	return tables[:end] + fmt.Sprintf(notice, remaining, label)
 }
 
-// Recognize plain request lines, combined access logs and chi records. Read
+// Require an HTTP method so filesystem diagnostics stay in the log. Read
 // the status only immediately after the request or chi's client field.
 var traversalRequest = regexp.MustCompile(`(?i)^(?:[^"\n]*\] |\d{4}/\d\d/\d\d \d\d:\d\d:\d\d )?"?` +
-	`(?:(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) )?((?:https?://|/)[^"\s]*)` +
+	`(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) ((?:https?://|/)[^"\s]*)` +
 	`(?: HTTP/[\d.]+)?"?(?: from \S+ -)?(?: ([1-5]\d\d)(?:\s|$))?`)
+
+// Logwatch occurrence counts belong to the enclosing response heading.
+var traversalAggregate = regexp.MustCompile(`:[ \t]+\d+[ \t]+Time(?:s|\(s\))?$`)
+
+func parseTraversalRequest(line string) (status string, ok bool) {
+	m := traversalRequest.FindStringSubmatch(line)
+	if m == nil || !traversalPath.MatchString(m[1]) {
+		return "", false
+	}
+	return m[2], true
+}
+
+func hasTraversalRequest(content string) bool {
+	if traversalPath.MatchString(content) {
+		for line := range strings.Lines(content) {
+			if _, ok := parseTraversalRequest(strings.TrimSpace(line)); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 type probeGroup struct {
 	count   int
@@ -75,12 +97,12 @@ func traversalEvidence(content string, budget int) (string, string) {
 	var requests, rest strings.Builder
 	overflow := false
 	for line := range strings.Lines(content) {
-		m := traversalRequest.FindStringSubmatch(strings.TrimSpace(line))
-		if m == nil || !traversalPath.MatchString(m[1]) {
+		trimmed := strings.TrimSpace(line)
+		status, ok := parseTraversalRequest(trimmed)
+		if !ok || traversalAggregate.MatchString(trimmed) {
 			rest.WriteString(line)
 			continue
 		}
-		status := m[2]
 		if status == "" {
 			status = "unknown"
 		}

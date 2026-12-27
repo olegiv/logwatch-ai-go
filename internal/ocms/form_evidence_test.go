@@ -161,7 +161,7 @@ func TestFormStatusSurvivesUnusableIDs(t *testing.T) {
 		if err != nil || !strings.Contains(got, "POST=103 429=1 5xx=1") {
 			t.Errorf("lost public status counts for ID %q", id)
 		}
-		prompt := NewPromptBuilder().WithFormEvidence(raw).GetUserPrompt(got, "", nil)
+		prompt := NewPromptBuilder().WithRequestEvidence(raw).GetUserPrompt(got, "", nil)
 		if !strings.Contains(prompt, "unknown=101 rejected=0") {
 			t.Errorf("missing unknown outcome for ID %q", id)
 		}
@@ -182,7 +182,7 @@ func TestFormIncidentsRemainIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt := NewPromptBuilder().WithFormEvidence(raw).GetUserPrompt(processed, "", nil)
+	prompt := NewPromptBuilder().WithRequestEvidence(raw).GetUserPrompt(processed, "", nil)
 	for _, line := range append(lines, "saved=1 write_errors=1") {
 		if !strings.Contains(prompt, line) {
 			t.Fatal("missing independent form incident or delivery evidence")

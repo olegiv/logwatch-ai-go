@@ -39,13 +39,6 @@ func publicFormPOST(line string) (id, slug, status string) {
 	return id, m[3], m[4]
 }
 
-// WithFormEvidence returns a per-run copy. Only counts cross into prompt
-// instructions. Neither access IDs nor arbitrary log text are interpolated.
-func (p PromptBuilder) WithFormEvidence(content string) *PromptBuilder {
-	p.formEvidence = formOutcomes(content)
-	return &p
-}
-
 type formRequest struct {
 	slug, decision, reason string
 	accesses               int
