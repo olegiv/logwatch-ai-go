@@ -71,10 +71,40 @@ func (p *Preprocessor) processWithMaxTokens(content string, maxTokens int) (stri
 		return content, nil
 	}
 
+	// Numeric grouping merges unrelated PAM categories and SSH sources.
+	// Reserve space for each table and reclaim room freed by compression.
+	pam, content := extractTables(content, pamSection)
+	ssh, content := extractTables(content, sshLoginTable)
+	probes, content := traversalEvidence(content, maxTokens/4)
+	if pam == "" && ssh == "" && probes == "" {
+		return p.compress(content, maxTokens), nil
+	}
+	pamReserve := min(maxTokens/4, p.EstimateTokens(pam))
+	sshReserve := min(maxTokens/4, p.EstimateTokens(ssh))
+	restBudget := maxTokens - p.EstimateTokens(probes) - pamReserve - sshReserve - 1
+	rest := content
+	if restBudget <= 0 {
+		rest = ""
+	} else if p.EstimateTokens(content) > restBudget {
+		rest = p.compress(content, restBudget)
+	}
+	available := maxTokens - p.EstimateTokens(probes+rest) - 1
+	pam = fitTables(pam, "PAM", available-sshReserve)
+	ssh = fitTables(ssh, "SSH login", available-p.EstimateTokens(pam)-1)
+	return pam + ssh + probes + rest, nil
+}
+
+var (
+	pamSection    = regexp.MustCompile(`(?ims)^[ \t]*-+ pam_unix Begin -+[^\n]*\n.*?^[ \t]*-+ pam_unix End -+[ \t\r]*$`)
+	sshLoginTable = regexp.MustCompile(`(?m)^[ \t]*Users logging in through sshd:\r?\n(?:(?:    |\t)[^\n]+(?:\n|$))+`)
+	traversalPath = regexp.MustCompile(`(?i)(?:\.|%2e){2}(?:/|\\|%2f|%5c)`)
+)
+
+func (p *Preprocessor) compress(content string, maxTokens int) string {
 	// Parse sections
 	sections := p.parseSections(content)
 	if len(sections) == 0 {
-		return content, nil // Return original if parsing failed
+		return content // Return original if parsing failed
 	}
 
 	// Classify sections by priority
@@ -92,7 +122,7 @@ func (p *Preprocessor) processWithMaxTokens(content string, maxTokens int) (stri
 		low:    1.0,
 	})
 	if p.EstimateTokens(deduplicated) <= maxTokens {
-		return deduplicated, nil
+		return deduplicated
 	}
 
 	// Apply progressively more aggressive section compression until we fit.
@@ -106,16 +136,16 @@ func (p *Preprocessor) processWithMaxTokens(content string, maxTokens int) (stri
 	for _, profile := range profiles {
 		candidate := p.renderSections(sections, profile)
 		if p.EstimateTokens(candidate) <= maxTokens {
-			return candidate, nil
+			return candidate
 		}
 	}
 
 	aggressive := p.aggressiveCompress(sections)
 	if p.EstimateTokens(aggressive) <= maxTokens {
-		return aggressive, nil
+		return aggressive
 	}
 
-	return p.trimToTokenBudget(aggressive, maxTokens), nil
+	return p.trimToTokenBudget(aggressive, maxTokens)
 }
 
 // parseSections parses logwatch output into sections

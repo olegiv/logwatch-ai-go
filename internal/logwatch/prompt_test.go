@@ -4,6 +4,7 @@
 package logwatch
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -221,5 +222,95 @@ func TestPromptBuilder_InterfaceCompliance(t *testing.T) {
 
 	if pb.GetUserPrompt("test", "", nil) == "" {
 		t.Error("GetUserPrompt() returned empty string")
+	}
+}
+
+func TestTraversalEvidence(t *testing.T) {
+	const probe = "GET /?file=../../private.txt"
+	const exposure = "Application confirmed sensitive file contents returned to client"
+	const previous = "Prior report claimed file disclosure"
+	p := NewPromptBuilder()
+	assertContains(t, p.GetSystemPrompt(nil), []string{
+		"traversal", "unverified", "HTTP 200", "response length", "warnings",
+		"confirmed disclosure", "criticalIssues", "response body",
+	}, "file disclosure guidance")
+	for _, evidence := range []string{"32 ordinary homepage responses of 1831 bytes", exposure} {
+		logs := strings.Repeat("routine access\n", 100) + probe + " 403 14\n" + probe + " 200 1831\n" + evidence
+		compressed, err := NewPreprocessor(250).Process(logs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, _, _ := strings.Cut(p.GetUserPrompt(compressed, previous, nil), "HISTORICAL CONTEXT:")
+		assertContains(t, current, []string{probe + " 403 14", probe + " 200 1831", evidence}, "traversal evidence")
+		assertNotContains(t, current, []string{previous}, "current window")
+	}
+}
+
+func TestTraversalAfterSectionCut(t *testing.T) {
+	const probe = "GET /?read=%2E%2e%2fprivate.txt 200 1831"
+	p := NewPreprocessor(500)
+	var raw strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&raw, "routine entry%dx\n", i)
+	}
+	raw.WriteString(probe)
+	got, err := p.Process(raw.String())
+	if err != nil || p.EstimateTokens(got) > 500 || strings.Count(got, probe) != 1 {
+		t.Fatal("compression omitted encoded traversal")
+	}
+	if strings.Contains(NewPromptBuilder().GetUserPrompt("GET / 200 1831", probe, nil), "For traversal attempts") {
+		t.Fatal("prior activity treated as a current attempt")
+	}
+}
+
+func TestTraversalFloodPreservesIncidents(t *testing.T) {
+	const confirmed = "ERROR confirmed file disclosure for ../../private.txt"
+	const outage = "CRITICAL database offline"
+	const success = "GET /?file=../../private.txt 200 1831"
+	for _, format := range []string{
+		"GET /?file=../../private.txt&n=%d 403 14\n",
+		"192.0.2.1 - - [fixture] \"GET /?file=../../private.txt&n=%d HTTP/1.1\" 403 14\n",
+		"2026/12/25 10:38:24 [test-%d] \"GET /?file=..%%2fprivate.txt HTTP/1.1\" from 192.0.2.1 - 403 14B in 1ms\n",
+	} {
+		var raw strings.Builder
+		for i := range 200 {
+			fmt.Fprintf(&raw, format, i)
+		}
+		raw.WriteString(success + "\n" + confirmed + "\n" + outage)
+		p := NewPreprocessor(500)
+		got, err := p.Process(raw.String())
+		if err != nil || p.EstimateTokens(got) > 500 {
+			t.Fatalf("compression failed or exceeded budget: %v", err)
+		}
+		assertContains(t, got, []string{"403=200", "200=1", success, confirmed, outage}, "traversal flood")
+		if strings.Count(got, "403 14") != 1 {
+			t.Error("expected one rejected request example")
+		}
+	}
+}
+
+func TestTraversalEvidenceBudget(t *testing.T) {
+	const failure = "CRITICAL storage offline"
+	const probe = "GET /?read=../../private.txt 200 1831"
+	const unknown = "GET /?read=../../private.txt HTTP/1.1"
+	const login = " Users logging in through sshd:\n    root:\n       192.0.2.1: 1 Time\n"
+	const second = " Users logging in through sshd:\n    other:\n       192.0.2.2: 2 Times\n"
+	long := "GET /?read=../../private.txt&extra=" + strings.Repeat("x", 8192) + " 200 1831\n"
+	raw := dailyPAMReport + login + long + probe + "\n" + unknown + "\n" + second + failure
+	p := NewPreprocessor(1000)
+	for _, budget := range []int{1, 10, 40, 100, 500, 1000} {
+		got, err := p.ProcessWithBudget(raw, budget)
+		if err != nil || p.EstimateTokens(got) > budget {
+			t.Fatalf("mixed evidence exceeded %d tokens: %v", budget, err)
+		}
+		if budget >= 500 {
+			assertContains(t, got, []string{probe, "200=2", "unknown=1", login, second, failure}, "mixed evidence")
+			if strings.Contains(got, "extra=") {
+				t.Fatal("oversized example displaced a shorter match")
+			}
+		}
+	}
+	if got, err := p.ProcessWithBudget(raw, 10000); err != nil || got != raw {
+		t.Fatal("under-budget input changed")
 	}
 }

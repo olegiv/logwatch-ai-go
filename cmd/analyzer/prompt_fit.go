@@ -13,6 +13,7 @@ import (
 	"github.com/olegiv/logwatch-ai-go/internal/config"
 	internalerrors "github.com/olegiv/logwatch-ai-go/internal/errors"
 	"github.com/olegiv/logwatch-ai-go/internal/logging"
+	"github.com/olegiv/logwatch-ai-go/internal/ocms"
 )
 
 const (
@@ -36,6 +37,13 @@ func preparePromptForAnalysis(
 	contextualExclusions []string,
 	log *logging.SecureLogger,
 ) (*promptPreparationResult, error) {
+	// Count once on the complete input. Include the result in base prompt
+	// sizing and every retry, even when the examples have been compressed.
+	if builder, ok := logSource.PromptBuilder.(*ocms.PromptBuilder); ok {
+		source := *logSource
+		source.PromptBuilder = builder.WithFormEvidence(rawLogContent)
+		logSource = &source
+	}
 	if llmClient.GetProviderName() == "Anthropic" {
 		counter, ok := llmClient.(ai.PromptTokenCounter)
 		if !ok {

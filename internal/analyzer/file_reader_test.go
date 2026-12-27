@@ -4,12 +4,40 @@
 package analyzer
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestReadSourceFileWithGuards_OwnerOnly(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.pam-evidence")
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := FileReadOptions{Within: dir, Owners: []int{os.Getuid()}, OwnerOnly: true, MaxSizeMB: 1}
+	for _, mode := range []os.FileMode{0o644, 0o640, 0o666, 0o600} {
+		t.Run(fmt.Sprintf("%04o", mode), func(t *testing.T) {
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadSourceFileWithGuards(path, opts, func(string) error { return nil })
+			if mode == 0o600 {
+				if err != nil || got != "fixture" {
+					t.Fatalf("owner-only input should be readable: %v", err)
+				}
+			} else if !errors.Is(err, ErrUnsafeSource) || got != "" {
+				t.Fatalf("expected refusal without content, got %q, %v", got, err)
+			}
+		})
+	}
+}
 
 func TestReadSourceFileWithGuards_Success(t *testing.T) {
 	t.Parallel()

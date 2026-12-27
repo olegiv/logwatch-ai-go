@@ -18,7 +18,14 @@ import (
 
 var pamCaptureLine = regexp.MustCompile(`^([A-Za-z]{3} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2}) ([A-Za-z0-9.-]+) sshd(?:-session)?\[([1-9][0-9]*)\]: (pam_unix\(sshd:session\): session opened for user .+)$`)
 
-func (r *Reader) correlatePAMReport(path, report string) string {
+// PAMStats describes the pre-compression decision without disclosing any
+// user, host, key, source, PID or content from the report.
+type PAMStats struct {
+	Status                                    string
+	Captured, JournalOpens, Verified, Removed int
+}
+
+func (r *Reader) correlatePAMReport(path, report string) (string, PAMStats) {
 	capturePath := path + ".pam-evidence"
 	capture, err := analyzer.ReadSourceFileWithGuards(capturePath, analyzer.FileReadOptions{
 		SourceLabel: "Logwatch PAM evidence",
@@ -29,19 +36,49 @@ func (r *Reader) correlatePAMReport(path, report string) string {
 		OwnerOnly:   true,
 	}, func(string) error { return nil })
 	if err != nil {
-		return report
+		return report, PAMStats{Status: "capture_unavailable"}
 	}
+	return r.applyPAMEvidence(report, capture, readSSHJournal)
+}
 
+func (r *Reader) applyPAMEvidence(report, capture string, journal func(reportDay) []sshAuthEvent) (string, PAMStats) {
 	day, captured, ok := parsePAMCapture(report, capture)
 	if !ok {
-		return report
+		return report, PAMStats{Status: "capture_invalid"}
 	}
-	events := readSSHJournal(day)
+	var stats PAMStats
+	for _, n := range captured {
+		stats.Captured += n
+	}
+	events := journal(day)
+	if len(events) == 0 {
+		stats.Status = "journal_unavailable"
+		return report, stats
+	}
+	for _, e := range events {
+		if e.pamRow != "" && inReportDay(e.at, day) {
+			stats.JournalOpens++
+		}
+	}
 	if !samePAMInput(events, day, captured) {
-		return report
+		stats.Status = "journal_mismatch"
+		return report, stats
 	}
-	totals := correlatePAMSessions(events, day, r.trustedIPs, r.trustedFingerprints)
-	return filterTrustedPAMSessions(report, totals)
+	totals, logins := correlatePAMSessions(events, day, r.trustedIPs, r.trustedFingerprints)
+	for _, total := range totals {
+		stats.Verified += total.trusted
+	}
+	report, stats.Removed = filterTrustedPAMSessions(report, totals)
+	switch {
+	case stats.Verified == 0:
+		stats.Status = "no_verified_pairs"
+	case stats.Verified != stats.Removed:
+		stats.Status = "aggregate_mismatch"
+	default:
+		stats.Status = "applied"
+		report = filterTrustedSSHLogins(report, r.trustedIPs, logins)
+	}
+	return report, stats
 }
 
 // The collector binds its original input and civil-day bounds to the exact

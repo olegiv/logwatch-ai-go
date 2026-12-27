@@ -53,6 +53,37 @@ func (m *mockProvider) GetProviderName() string {
 	return m.providerName
 }
 
+func TestTraversalFloodAcrossPromptFits(t *testing.T) {
+	const confirmed = "ERROR application confirmed sensitive file contents returned to client"
+	const failure = "CRITICAL database offline"
+	const success = "GET /?file=../../private.txt 200 1831"
+	for _, source := range []string{"logwatch", "ocms"} {
+		t.Run(source, func(t *testing.T) {
+			cfg := &config.Config{LogSourceType: source, EnablePreprocessing: true, AIMaxTokens: 4096}
+			src, err := createLogSource(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider := &mockProvider{providerName: "offline", modelInfo: map[string]any{"context_limit": 128000}}
+			var raw strings.Builder
+			for i := range 12000 {
+				fmt.Fprintf(&raw, "GET /?file=../../private.txt&n=%d 403 14\n", i)
+			}
+			raw.WriteString(success + "\n" + confirmed + "\n" + failure + "\n")
+			result, err := preparePromptForAnalysis(t.Context(), cfg, provider, src,
+				src.PromptBuilder.GetSystemPrompt(nil), raw.String(), "", nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{success, confirmed, failure, "403=12000", "200=1"} {
+				if !strings.Contains(result.UserPrompt, want) {
+					t.Errorf("missing evidence after prompt fitting: %s", want)
+				}
+			}
+		})
+	}
+}
+
 type mockPromptTokenCounter struct {
 	*mockProvider
 	countFunc func(systemPrompt, userPrompt string) (int, error)

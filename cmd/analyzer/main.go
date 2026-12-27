@@ -203,6 +203,13 @@ func runAnalyzer(ctx context.Context, cfg *config.Config, log *logging.SecureLog
 	if err != nil {
 		return fmt.Errorf("failed to create log source: %w", err)
 	}
+	if reader, ok := logSource.Reader.(*logwatch.Reader); ok {
+		reader.SetPAMReporter(func(s logwatch.PAMStats) {
+			log.Info().Str("result", s.Status).Int("captured", s.Captured).
+				Int("journal_opens", s.JournalOpens).Int("verified", s.Verified).
+				Int("removed", s.Removed).Msg("SSH PAM correlation before compression")
+		})
+	}
 
 	// Get source path
 	sourcePath := cfg.GetLogSourcePath()
@@ -533,7 +540,7 @@ func createLogSource(cfg *config.Config) (*analyzer.LogSource, error) {
 				trustedIPs...,
 			).WithTrustedSSHFingerprints(fingerprints),
 			Preprocessor:  logwatch.NewPreprocessor(cfg.MaxPreprocessingTokens),
-			PromptBuilder: logwatch.NewPromptBuilder(trustedIPs...),
+			PromptBuilder: logwatch.NewPromptBuilder(trustedIPs...).WithSSHKeyChecks(len(fingerprints) > 0),
 		}, nil
 
 	case "drupal_watchdog":

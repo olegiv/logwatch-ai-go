@@ -12,7 +12,8 @@ import (
 
 // PromptBuilder implements analyzer.PromptBuilder for OCMS log analysis.
 type PromptBuilder struct {
-	siteName string
+	siteName     string
+	formEvidence string
 }
 
 var _ analyzer.PromptBuilder = (*PromptBuilder)(nil)
@@ -80,6 +81,16 @@ func (p *PromptBuilder) GetSystemPrompt(globalExclusions []string) string {
      A GET then POST, response size, or absence of CAPTCHA and 429 lines proves
      neither acceptance nor missing controls. Describe a 200 without an outcome
      as "submission outcome unknown", never "submitted successfully".
+   - OCMS_REQUIRE_FORM_CAPTCHA is a global requirement. Disabling it still
+     allows per-form CAPTCHA. A captcha_missing or captcha_invalid rejection
+     demonstrates enforcement for that request only. Never extrapolate it to
+     earlier requests, other forms or the entire site.
+   - Even together, a disabled global requirement, routine anonymous POSTs
+     and unrelated outbound or webhook warnings do not establish an unprotected
+     form, spam exposure, delivery or abuse. Omit those inferences from all
+     fields and the health assessment. Assess outbound risks independently.
+     Report explicit policy violations, missing required controls on a specific
+     form, confirmed bypasses, abuse, storage and delivery failures.
    - Match application request_id to the bracketed access ID for the same form.
      Use only unambiguous matches. IDs can be reused. Never infer a match from
      proximity, sequence gaps, aggregate counts or deduplicated examples.
@@ -169,8 +180,10 @@ func (p *PromptBuilder) GetUserPrompt(logContent, historicalContext string, cont
 	}
 
 	prompt.WriteString(ai.ContextualExclusionsBlock(contextualExclusions))
+	prompt.WriteString(p.formEvidence)
 	prompt.WriteString("For public form POSTs only, apply the evidence rules to each finding separately. " +
-		"A lone HTTP 200 with no matching decision has unknown outcome and needs no finding. " +
+		"Routine 200s with unknown outcomes or routine validation rejections need no finding or status downgrade. " +
+		"Do not combine the global CAPTCHA setting with POSTs or outbound warnings to infer spam exposure. " +
 		"For blocked bursts, report the attempt in warnings. HTTP 429 shows throttling only, never CAPTCHA or authentication status. " +
 		"Before claiming critical abuse or an outage, cite a separate concrete signal beyond request volume, 429s or zero saves. " +
 		"Retain all independently supported security and availability alerts.\n")
